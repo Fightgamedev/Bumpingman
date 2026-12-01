@@ -1,0 +1,8 @@
+{
+  "name": "Bumping Man (ぶつかり男)",
+  "description": "A chaotic dark-comedy 3D Japanese arcade game set in a bustling Tokyo train station. Navigate crowds, perform cartoon shoulder bumps on valid targets, dodge obstacles, and avoid protected passengers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

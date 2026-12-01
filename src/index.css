@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    font-family: 'Plus Jakarta Sans', 'Noto Sans JP', sans-serif;
+  }
+}
+
+.font-arcade {
+  font-family: 'Bangers', 'Chakra Petch', 'Noto Sans JP', sans-serif;
+  letter-spacing: 0.04em;
+}
+
+.font-hud {
+  font-family: 'Chakra Petch', 'Noto Sans JP', sans-serif;
+}
+
+.arcade-stroke {
+  -webkit-text-stroke: 2px #0f172a;
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 #0f172a, 0 5px 10px rgba(0, 0, 0, 0.45);
+}
+
+.arcade-stroke-sm {
+  -webkit-text-stroke: 1.5px #0f172a;
+  paint-order: stroke fill;
+  text-shadow: 0 2px 0 #0f172a;
+}
+
+@keyframes popScore {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -20%) scale(0.5) rotate(-6deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -65%) scale(1.18) rotate(3deg);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, -115%) scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -160%) scale(0.88);
+  }
+}
+
+.animate-pop-score {
+  animation: popScore 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes warningShake {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  25% { transform: translateX(-4px) rotate(-3deg); }
+  75% { transform: translateX(4px) rotate(3deg); }
+}
+
+.animate-warning-shake {
+  animation: warningShake 0.24s ease-in-out infinite;
+}
