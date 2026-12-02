@@ -1,8 +1,27 @@
+# Dependencies
 node_modules/
+
+# Build outputs
 build/
 dist/
+server.js
+*.tsbuildinfo
+
+# Caches & Coverage
 coverage/
-.DS_Store
-*.log
+.vite/
+
+# Environment files (keep .env.example)
 .env*
 !.env.example
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
+
+# AI Studio internal workspace artifacts
+.aistudio/
+

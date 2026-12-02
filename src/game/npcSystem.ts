@@ -1,35 +1,37 @@
 import * as THREE from 'three';
-import { NPC_PROFILES, NpcArchetype, StationZoneId } from '../types/game';
-import { ArticulatedCharacter, buildNpcModel } from './characterFactory';
-import { DialogueLine, pickRandomDialogue } from './npcDialogue';
+import {
+  GaijinGearPiece,
+  NpcArchetype,
+  SamuraiArmorPiece,
+  StationZoneId,
+} from '../types/game';
+import { buildNpcModel } from './characterFactory';
+import { pickRandomDialogue } from './npcDialogue';
 import { LANE_XS, RunnerObstacle } from './runnerWorld';
 import { StationTextureSet } from './textures';
+import { createNpcPhysicsConfig } from './npcConfig';
+import { pickSafeSpawnLane, updateNpcAi } from './npcAi';
+import {
+  NPCPhysicsController,
+  PairCollisionEvent,
+} from './npcPhysics';
+import { updateNpcAnimation } from './npcAnimation';
+import {
+  EnemyProjectile,
+  NPCPhysicsConfig,
+  NpcStageRuleFlags,
+  RunnerNpc,
+} from './npcTypes';
 
-export interface RunnerNpc {
-  id: number;
-  archetype: NpcArchetype;
-  category: 'target' | 'bonus' | 'dangerous' | 'chaser' | 'obstacle';
-  active: boolean;
-  model: ArticulatedCharacter;
-  pos: THREE.Vector3;
-  baseX: number;
-  yaw: number;
-  walkDirZ: number; // +1 = walking toward player (+Z), -1 = walking forward (-Z)
-  baseSpeed: number;
-  walkPhase: number;
-  swayPhase: number;
-  state: 'walking' | 'chasing' | 'knocked';
-  stateTimer: number;
-  knockVel: THREE.Vector3;
-  spinRate: number;
-  alerted: boolean;
-  dodgedAwarded: boolean;
-  speechTimer: number;
-  speechCooldown: number;
-  speechLine: DialogueLine | null;
-  speechStyle: 'thought' | 'speech';
-  speechIsBump: boolean;
-}
+export type {
+  RunnerNpc,
+  NpcBehaviorClass,
+  NpcStatsConfig,
+  NPCPhysicsConfig,
+  EnemyProjectile,
+} from './npcTypes';
+export { NPCPhysicsController } from './npcPhysics';
+export type { PairCollisionEvent } from './npcPhysics';
 
 interface DroppedProp {
   mesh: THREE.Mesh;
@@ -46,9 +48,11 @@ const POOL_RECIPE: [NpcArchetype, number][] = [
   ['sleeping_salaryman', 2],
   ['sumo', 2],
   ['ramen_customer', 3],
-  ['chikan_otoko', 2],
+  ['ninja', 4],
+  ['chikan_otoko', 3],
   ['schoolgirl', 3],
   ['elderly_woman', 2],
+  ['station_staff', 3],
   ['security_guard', 2],
   ['delivery_worker', 2],
 ];
@@ -56,26 +60,104 @@ const POOL_RECIPE: [NpcArchetype, number][] = [
 export class NpcManager {
   private scene: THREE.Scene;
   private pool: RunnerNpc[] = [];
+  private projectiles: EnemyProjectile[] = [];
   private droppedProps: DroppedProp[] = [];
   private shockwaveRing: THREE.Mesh;
   private shockwaveAge = -1;
   private nextSpawnZ = -28;
+  private hitTokenSeq = 1;
+  private chainImpactCounts = new Map<number, number>();
 
-  // Shared geometries/materials for dropped ramen & delivery boxes (zero leak)
+  private ruleFlags: NpcStageRuleFlags = {
+    onlyStaffFoul: false,
+    staffBumpable: false,
+    chikanInstantLose: false,
+    isSamuraiStage: false,
+    isDrunkStage: false,
+    isGaijinStage: false,
+  };
+  private indicatorsEnabled = true;
+  private totalDistance = 520;
+  private groundYFn: (z: number) => number = () => 0;
+
+  // Shared geometries/materials for dropped ramen, delivery boxes & crash debris (zero leak)
   private bowlGeo = new THREE.CylinderGeometry(0.24, 0.13, 0.18, 12);
   private bowlMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.3 });
   private noodleGeo = new THREE.SphereGeometry(0.08, 8, 8);
   private noodleMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.5 });
   private boxGeo = new THREE.BoxGeometry(0.46, 0.34, 0.48);
   private boxMat = new THREE.MeshStandardMaterial({ color: 0xc29563, roughness: 0.85 });
+  private paperGeo = new THREE.BoxGeometry(0.22, 0.015, 0.3);
+  private paperMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 });
+  private briefcaseGeo = new THREE.BoxGeometry(0.42, 0.3, 0.14);
+  private briefcaseMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.55 });
+  private phoneGeo = new THREE.BoxGeometry(0.14, 0.24, 0.03);
+  private phoneMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.9,
+    roughness: 0.2,
+  });
+  private suitcaseGeo = new THREE.BoxGeometry(0.44, 0.56, 0.26);
+  private suitcaseMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 });
+  private sparkGeo = new THREE.OctahedronGeometry(0.11, 0);
+  private sparkMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+  private dustGeo = new THREE.DodecahedronGeometry(0.16, 0);
+  private dustMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.95 });
+  private shieldFragMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  private gearHelmetGeo = new THREE.SphereGeometry(0.27, 14, 10);
+  private gearPadGeo = new THREE.BoxGeometry(0.42, 0.16, 0.34);
+  private gearJerseyGeo = new THREE.BoxGeometry(0.68, 0.52, 0.34);
+  private gearCleatGeo = new THREE.BoxGeometry(0.22, 0.14, 0.36);
+  private gearGoldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.25, metalness: 0.45 });
+  private gearCrimsonMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45 });
+  private gearWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+
+  // Samurai armor debris & Stage 3 projectile shared geometries/materials
+  private armorKabutoGeo = new THREE.SphereGeometry(0.24, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.6);
+  private armorHornGeo = new THREE.ConeGeometry(0.05, 0.28, 6);
+  private armorDoGeo = new THREE.BoxGeometry(0.56, 0.44, 0.36);
+  private armorSodeGeo = new THREE.BoxGeometry(0.24, 0.26, 0.28);
+  private armorSuneateGeo = new THREE.CylinderGeometry(0.11, 0.085, 0.44, 10);
+  private armorLacquerMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.3 });
+  private armorEbonyMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.32 });
+
+  private shurikenBladeGeo = new THREE.BoxGeometry(0.52, 0.032, 0.12);
+  private shurikenCoreGeo = new THREE.CylinderGeometry(0.075, 0.075, 0.045, 10);
+  private shurikenMetalMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    metalness: 0.85,
+    roughness: 0.18,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.45,
+  });
+  private shurikenGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+  private bulletBodyGeo = new THREE.CapsuleGeometry(0.085, 0.26, 6, 10);
+  private bulletTrailGeo = new THREE.CylinderGeometry(0.11, 0.02, 0.46, 10);
+  private bulletGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.2,
+    roughness: 0.2,
+  });
+  private bulletGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xfef08a,
+    transparent: true,
+    opacity: 0.8,
+  });
 
   constructor(scene: THREE.Scene, textures: StationTextureSet) {
     this.scene = scene;
 
     let idSeq = 1;
     for (const [archetype, count] of POOL_RECIPE) {
-      const profile = NPC_PROFILES[archetype];
       for (let i = 0; i < count; i++) {
+        const injectedConfig: NPCPhysicsConfig = createNpcPhysicsConfig(
+          archetype,
+          this.ruleFlags
+        );
+        const physicsController = new NPCPhysicsController(injectedConfig);
         const model = buildNpcModel(archetype, textures, idSeq);
         model.root.visible = false;
         this.scene.add(model.root);
@@ -83,20 +165,42 @@ export class NpcManager {
         this.pool.push({
           id: idSeq++,
           archetype,
-          category: profile.category,
+          category: injectedConfig.effectiveCategory,
           active: false,
           model,
           pos: new THREE.Vector3(0, 0, 50),
           baseX: 0,
           yaw: 0,
           walkDirZ: 1,
-          baseSpeed: profile.speed,
+          baseSpeed: injectedConfig.movementSpeed,
           walkPhase: Math.random() * Math.PI * 2,
           swayPhase: Math.random() * Math.PI * 2,
+          aiState: 'patrol',
           state: 'walking',
           stateTimer: 0,
+          attackCooldownTimer: 0,
+          lungeTargetX: 0,
+          panicDirX: 1,
+          panicCooldown: 0,
+          stats: injectedConfig,
+          physicsController,
           knockVel: new THREE.Vector3(),
+          knockVelY: 0,
           spinRate: 0,
+          rollRate: 0,
+          chainDepth: 0,
+          chainRootToken: 0,
+          canChainCollide: injectedConfig.canChainCollide,
+          hitToken: 0,
+          isSliced: false,
+          headVel: new THREE.Vector3(),
+          upperVel: new THREE.Vector3(),
+          lowerVel: new THREE.Vector3(),
+          headRotVel: new THREE.Vector3(),
+          upperRotVel: new THREE.Vector3(),
+          lowerRotVel: new THREE.Vector3(),
+          projCooldown: 0.8 + Math.random() * 0.9,
+          shootPoseTimer: 0,
           alerted: false,
           dodgedAwarded: false,
           speechTimer: 0,
@@ -106,6 +210,51 @@ export class NpcManager {
           speechIsBump: false,
         });
       }
+    }
+
+    // Pre-allocate Stage 3 Projectile Pool (10 Ninja Shurikens + 10 Police Koban Rounds)
+    let projSeq = 1;
+    for (let i = 0; i < 10; i++) {
+      const shurikenGroup = new THREE.Group();
+      const b1 = new THREE.Mesh(this.shurikenBladeGeo, this.shurikenMetalMat);
+      const b2 = new THREE.Mesh(this.shurikenBladeGeo, this.shurikenMetalMat);
+      b2.rotation.y = Math.PI / 2;
+      const core = new THREE.Mesh(this.shurikenCoreGeo, this.shurikenGlowMat);
+      shurikenGroup.add(b1, b2, core);
+      shurikenGroup.visible = false;
+      this.scene.add(shurikenGroup);
+      this.projectiles.push({
+        id: projSeq++,
+        kind: 'shuriken',
+        mesh: shurikenGroup,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        active: false,
+        age: 0,
+        deflected: false,
+        dodgedAwarded: false,
+      });
+
+      const bulletGroup = new THREE.Group();
+      const slug = new THREE.Mesh(this.bulletBodyGeo, this.bulletGoldMat);
+      slug.rotation.x = Math.PI / 2;
+      const trail = new THREE.Mesh(this.bulletTrailGeo, this.bulletGlowMat);
+      trail.rotation.x = -Math.PI / 2;
+      trail.position.z = -0.3;
+      bulletGroup.add(slug, trail);
+      bulletGroup.visible = false;
+      this.scene.add(bulletGroup);
+      this.projectiles.push({
+        id: projSeq++,
+        kind: 'bullet',
+        mesh: bulletGroup,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        active: false,
+        age: 0,
+        deflected: false,
+        dodgedAwarded: false,
+      });
     }
 
     // Reusable Sumo Smash golden shockwave ring
@@ -124,11 +273,71 @@ export class NpcManager {
     this.scene.add(this.shockwaveRing);
   }
 
+  public allocHitToken(): number {
+    return this.hitTokenSeq++;
+  }
+
   public getAllNpcs(): RunnerNpc[] {
     return this.pool;
   }
 
+  public getEffectiveCategory(npc: RunnerNpc): RunnerNpc['category'] {
+    return npc.stats.effectiveCategory;
+  }
+
+  public setGroundHeightProvider(fn: (z: number) => number): void {
+    this.groundYFn = fn;
+  }
+
+  public setLevelRules(
+    onlyStaffFoul: boolean,
+    totalDistance: number,
+    options?: {
+      staffBumpable?: boolean;
+      chikanInstantLose?: boolean;
+      isSamuraiStage?: boolean;
+      isDrunkStage?: boolean;
+      isGaijinStage?: boolean;
+    }
+  ): void {
+    this.ruleFlags = {
+      onlyStaffFoul,
+      staffBumpable: Boolean(options?.staffBumpable),
+      chikanInstantLose: Boolean(options?.chikanInstantLose),
+      isSamuraiStage: Boolean(options?.isSamuraiStage),
+      isDrunkStage: Boolean(options?.isDrunkStage),
+      isGaijinStage: Boolean(options?.isGaijinStage),
+    };
+    this.totalDistance = totalDistance;
+
+    for (const npc of this.pool) {
+      const injectedConfig = createNpcPhysicsConfig(npc.archetype, this.ruleFlags);
+      npc.physicsController.configure(injectedConfig, npc);
+      if (npc.model.policeBlaster) {
+        npc.model.policeBlaster.visible = this.ruleFlags.isSamuraiStage;
+      }
+
+      if (!npc.model.indicatorRing) continue;
+      const mat = npc.model.indicatorRing.material as THREE.MeshBasicMaterial;
+      const effCat = npc.stats.effectiveCategory;
+      if (effCat === 'dangerous' || effCat === 'chaser') {
+        mat.color.setHex(0xff1e42);
+      } else if (effCat === 'obstacle') {
+        mat.color.setHex(0xf97316);
+      } else if (npc.archetype === 'chikan_otoko') {
+        mat.color.setHex(0xe879f9);
+      } else if (npc.archetype === 'ninja') {
+        mat.color.setHex(0x38bdf8);
+      } else if (effCat === 'bonus') {
+        mat.color.setHex(0xfbbf24);
+      } else {
+        mat.color.setHex(0xfacc15);
+      }
+    }
+  }
+
   public setIndicatorsVisible(visible: boolean): void {
+    this.indicatorsEnabled = visible;
     for (const npc of this.pool) {
       if (npc.model.indicatorRing) {
         npc.model.indicatorRing.visible = visible;
@@ -136,8 +345,36 @@ export class NpcManager {
     }
   }
 
-  public resetForNewRun(obstacles: RunnerObstacle[]): void {
+  public getProjectiles(): readonly EnemyProjectile[] {
+    return this.projectiles;
+  }
+
+  public consumeProjectile(proj: EnemyProjectile): void {
+    proj.active = false;
+    proj.mesh.visible = false;
+  }
+
+  public deflectProjectile(proj: EnemyProjectile, dxFromPlayer: number): void {
+    proj.deflected = true;
+    proj.age = 0;
+    const side = dxFromPlayer >= 0 ? 1 : -1;
+    proj.vel.set(side * (6.5 + Math.random() * 3.5), 11.5, -24);
+  }
+
+  private clearProjectiles(): void {
+    for (const p of this.projectiles) {
+      p.active = false;
+      p.deflected = false;
+      p.age = 0;
+      p.mesh.visible = false;
+    }
+  }
+
+  public resetForNewRun(obstacles: RunnerObstacle[], totalDistance = 520): void {
+    this.totalDistance = totalDistance;
     this.clearDroppedProps();
+    this.clearProjectiles();
+    this.chainImpactCounts.clear();
     this.shockwaveAge = -1;
     this.shockwaveRing.visible = false;
 
@@ -146,68 +383,275 @@ export class NpcManager {
     }
 
     this.nextSpawnZ = -28;
-    // Pre-seed ahead of start runway so track looks bustling without instant frame-1 collisions
     while (this.nextSpawnZ > -84) {
       this.spawnWaveAt(this.nextSpawnZ, 'entrance', 0, obstacles);
       this.nextSpawnZ -= 10;
     }
   }
 
-  public seedMenuPreview(obstacles: RunnerObstacle[]): void {
-    this.resetForNewRun(obstacles);
+  public seedMenuPreview(obstacles: RunnerObstacle[], totalDistance = 520): void {
+    this.resetForNewRun(obstacles, totalDistance);
   }
 
-  private deactivate(npc: RunnerNpc): void {
+  private resetSliceState(npc: RunnerNpc): void {
+    npc.isSliced = false;
+    npc.headVel.set(0, 0, 0);
+    npc.upperVel.set(0, 0, 0);
+    npc.lowerVel.set(0, 0, 0);
+    npc.headRotVel.set(0, 0, 0);
+    npc.upperRotVel.set(0, 0, 0);
+    npc.lowerRotVel.set(0, 0, 0);
+    npc.model.head.position.set(0, 1.66, 0);
+    npc.model.head.rotation.set(0, 0, 0);
+    if (npc.model.upperBody) {
+      npc.model.upperBody.position.set(0, 0, 0);
+      npc.model.upperBody.rotation.set(0, 0, 0);
+    }
+    if (npc.model.lowerBody) {
+      npc.model.lowerBody.position.set(0, 0, 0);
+      npc.model.lowerBody.rotation.set(0, 0, 0);
+    }
+    if (npc.model.sliceCapTop) npc.model.sliceCapTop.visible = false;
+    if (npc.model.sliceCapBottom) npc.model.sliceCapBottom.visible = false;
+    if (npc.model.sliceCapNeckTop) npc.model.sliceCapNeckTop.visible = false;
+    if (npc.model.sliceCapNeckBottom) npc.model.sliceCapNeckBottom.visible = false;
+    if (npc.model.indicatorRing) {
+      npc.model.indicatorRing.visible = this.indicatorsEnabled;
+    }
+  }
+
+  private deactivate = (npc: RunnerNpc): void => {
     npc.active = false;
+    npc.aiState = 'patrol';
     npc.state = 'walking';
     npc.stateTimer = 0;
+    npc.attackCooldownTimer = 0;
+    npc.panicCooldown = 0;
+    npc.projCooldown = 0.9 + Math.random() * 0.9;
+    npc.shootPoseTimer = 0;
+    npc.knockVelY = 0;
+    npc.rollRate = 0;
+    npc.chainDepth = 0;
+    npc.chainRootToken = 0;
+    npc.hitToken = 0;
     npc.alerted = false;
     npc.dodgedAwarded = false;
     npc.speechTimer = 0;
     npc.speechLine = null;
     npc.speechIsBump = false;
+    this.resetSliceState(npc);
     npc.model.root.visible = false;
     npc.model.rig.rotation.set(0, 0, 0);
     npc.model.rig.position.set(0, 0, 0);
     if (npc.model.ramenBowl) npc.model.ramenBowl.visible = true;
     if (npc.model.dollyCart) npc.model.dollyCart.visible = true;
+  };
+
+  public sliceNpc(
+    npc: RunnerNpc,
+    hitDirX: number,
+    hitDirZ: number,
+    keepChainCollide = false
+  ): void {
+    npc.aiState = 'knocked';
+    npc.state = 'knocked';
+    npc.stateTimer = 1.22;
+    npc.isSliced = true;
+    npc.canChainCollide = keepChainCollide;
+    const sideSign = hitDirX >= 0 ? 1 : -1;
+    // Piece 1: Head pops high & spins like a comedic cork!
+    npc.headVel.set(
+      (Math.random() - 0.5) * 3.8,
+      11.6 + Math.random() * 2.6,
+      hitDirZ * 2.4 - 2.4
+    );
+    // Piece 2: Upper torso + arms blasts sideways!
+    npc.upperVel.set(
+      sideSign * (4.6 + Math.random() * 2.4),
+      8.0 + Math.random() * 2.1,
+      hitDirZ * 4.5 - 3.6
+    );
+    // Piece 3: Lower hips + legs kicks the opposite way!
+    npc.lowerVel.set(
+      -sideSign * (3.6 + Math.random() * 2.0),
+      4.0 + Math.random() * 1.6,
+      hitDirZ * 2.0 - 1.4
+    );
+    npc.headRotVel.set(14 + Math.random() * 5, sideSign * 16, -sideSign * 12);
+    npc.upperRotVel.set(7 + Math.random() * 4, sideSign * 9, -sideSign * 8);
+    npc.lowerRotVel.set(-6, -sideSign * 7, sideSign * 7);
+    if (npc.model.sliceCapTop) npc.model.sliceCapTop.visible = true;
+    if (npc.model.sliceCapBottom) npc.model.sliceCapBottom.visible = true;
+    if (npc.model.sliceCapNeckTop) npc.model.sliceCapNeckTop.visible = true;
+    if (npc.model.sliceCapNeckBottom) npc.model.sliceCapNeckBottom.visible = true;
+    if (npc.model.indicatorRing) npc.model.indicatorRing.visible = false;
   }
 
   private pickZoneArchetype(zoneId: StationZoneId): NpcArchetype {
     const r = Math.random();
+
+    if (this.ruleFlags.chikanInstantLose) {
+      if (zoneId === 'entrance' || zoneId === 'ticket_gates') {
+        if (r < 0.16) return 'salaryman';
+        if (r < 0.32) return 'schoolgirl';
+        if (r < 0.45) return 'headphone_guy';
+        if (r < 0.58) return 'tourist';
+        if (r < 0.68) return 'elderly_woman';
+        if (r < 0.84) return 'station_staff';
+        if (r < 0.94) return 'chikan_otoko';
+        return 'ramen_customer';
+      }
+      if (zoneId === 'shopping_corridor' || zoneId === 'concourse') {
+        if (r < 0.14) return 'salaryman';
+        if (r < 0.27) return 'schoolgirl';
+        if (r < 0.38) return 'headphone_guy';
+        if (r < 0.48) return 'ramen_customer';
+        if (r < 0.58) return 'tourist';
+        if (r < 0.66) return 'elderly_woman';
+        if (r < 0.72) return 'sumo';
+        if (r < 0.85) return 'station_staff';
+        if (r < 0.96) return 'chikan_otoko';
+        return 'delivery_worker';
+      }
+      if (r < 0.13) return 'salaryman';
+      if (r < 0.24) return 'schoolgirl';
+      if (r < 0.34) return 'headphone_guy';
+      if (r < 0.43) return 'elderly_woman';
+      if (r < 0.51) return 'tourist';
+      if (r < 0.58) return 'sumo';
+      if (r < 0.74) return 'station_staff';
+      if (r < 0.92) return 'chikan_otoko';
+      return 'delivery_worker';
+    }
+
+    if (this.ruleFlags.isSamuraiStage) {
+      if (zoneId === 'entrance' || zoneId === 'ticket_gates') {
+        if (r < 0.22) return 'ninja';
+        if (r < 0.42) return 'salaryman';
+        if (r < 0.58) return 'tourist';
+        if (r < 0.7) return 'headphone_guy';
+        if (r < 0.8) return 'ramen_customer';
+        if (r < 0.88) return 'schoolgirl';
+        if (r < 0.94) return 'elderly_woman';
+        return 'station_staff';
+      }
+      if (zoneId === 'shopping_corridor' || zoneId === 'concourse') {
+        if (r < 0.24) return 'ninja';
+        if (r < 0.39) return 'salaryman';
+        if (r < 0.51) return 'tourist';
+        if (r < 0.6) return 'ramen_customer';
+        if (r < 0.68) return 'sumo';
+        if (r < 0.74) return 'chikan_otoko';
+        if (r < 0.82) return 'schoolgirl';
+        if (r < 0.88) return 'elderly_woman';
+        if (r < 0.94) return 'station_staff';
+        if (r < 0.97) return 'delivery_worker';
+        return 'security_guard';
+      }
+      if (r < 0.26) return 'ninja';
+      if (r < 0.4) return 'salaryman';
+      if (r < 0.5) return 'tourist';
+      if (r < 0.58) return 'sumo';
+      if (r < 0.65) return 'chikan_otoko';
+      if (r < 0.74) return 'delivery_worker';
+      if (r < 0.82) return 'schoolgirl';
+      if (r < 0.88) return 'elderly_woman';
+      if (r < 0.94) return 'station_staff';
+      return 'security_guard';
+    }
+
+    if (this.ruleFlags.isGaijinStage) {
+      if (zoneId === 'entrance' || zoneId === 'ticket_gates') {
+        if (r < 0.2) return 'tourist';
+        if (r < 0.36) return 'salaryman';
+        if (r < 0.5) return 'schoolgirl';
+        if (r < 0.62) return 'headphone_guy';
+        if (r < 0.75) return 'security_guard';
+        if (r < 0.87) return 'sumo';
+        if (r < 0.94) return 'ramen_customer';
+        return 'station_staff';
+      }
+      if (r < 0.16) return 'sumo';
+      if (r < 0.32) return 'security_guard';
+      if (r < 0.48) return 'delivery_worker';
+      if (r < 0.62) return 'tourist';
+      if (r < 0.74) return 'salaryman';
+      if (r < 0.84) return 'headphone_guy';
+      if (r < 0.92) return 'station_staff';
+      return 'schoolgirl';
+    }
+
+    if (this.ruleFlags.onlyStaffFoul) {
+      if (zoneId === 'entrance' || zoneId === 'ticket_gates') {
+        if (r < 0.18) return 'salaryman';
+        if (r < 0.34) return 'schoolgirl';
+        if (r < 0.48) return 'headphone_guy';
+        if (r < 0.6) return 'tourist';
+        if (r < 0.7) return 'elderly_woman';
+        if (r < 0.78) return 'ramen_customer';
+        if (r < 0.94) return 'station_staff';
+        return 'sleeping_salaryman';
+      }
+      if (zoneId === 'shopping_corridor' || zoneId === 'concourse') {
+        if (r < 0.14) return 'salaryman';
+        if (r < 0.27) return 'schoolgirl';
+        if (r < 0.38) return 'headphone_guy';
+        if (r < 0.48) return 'ramen_customer';
+        if (r < 0.58) return 'tourist';
+        if (r < 0.66) return 'elderly_woman';
+        if (r < 0.72) return 'sumo';
+        if (r < 0.78) return 'chikan_otoko';
+        if (r < 0.91) return 'station_staff';
+        if (r < 0.96) return 'delivery_worker';
+        return 'security_guard';
+      }
+      if (r < 0.13) return 'salaryman';
+      if (r < 0.24) return 'schoolgirl';
+      if (r < 0.34) return 'headphone_guy';
+      if (r < 0.43) return 'elderly_woman';
+      if (r < 0.51) return 'tourist';
+      if (r < 0.59) return 'sumo';
+      if (r < 0.66) return 'chikan_otoko';
+      if (r < 0.82) return 'station_staff';
+      if (r < 0.91) return 'delivery_worker';
+      return 'security_guard';
+    }
+
     if (zoneId === 'entrance' || zoneId === 'ticket_gates') {
-      if (r < 0.3) return 'salaryman';
-      if (r < 0.52) return 'headphone_guy';
-      if (r < 0.68) return 'tourist';
-      if (r < 0.78) return 'ramen_customer';
-      if (r < 0.88) return 'schoolgirl';
-      if (r < 0.94) return 'sleeping_salaryman';
-      return 'elderly_woman';
+      if (r < 0.28) return 'salaryman';
+      if (r < 0.49) return 'headphone_guy';
+      if (r < 0.64) return 'tourist';
+      if (r < 0.74) return 'ramen_customer';
+      if (r < 0.84) return 'schoolgirl';
+      if (r < 0.91) return 'sleeping_salaryman';
+      if (r < 0.96) return 'elderly_woman';
+      return 'station_staff';
     }
     if (zoneId === 'shopping_corridor' || zoneId === 'concourse') {
-      if (r < 0.18) return 'salaryman';
-      if (r < 0.32) return 'headphone_guy';
-      if (r < 0.44) return 'ramen_customer';
-      if (r < 0.56) return 'tourist';
-      if (r < 0.65) return 'sleeping_salaryman';
-      if (r < 0.72) return 'sumo';
-      if (r < 0.78) return 'chikan_otoko';
-      if (r < 0.86) return 'schoolgirl';
-      if (r < 0.93) return 'elderly_woman';
+      if (r < 0.17) return 'salaryman';
+      if (r < 0.3) return 'headphone_guy';
+      if (r < 0.42) return 'ramen_customer';
+      if (r < 0.53) return 'tourist';
+      if (r < 0.62) return 'sleeping_salaryman';
+      if (r < 0.69) return 'sumo';
+      if (r < 0.75) return 'chikan_otoko';
+      if (r < 0.83) return 'schoolgirl';
+      if (r < 0.89) return 'elderly_woman';
+      if (r < 0.94) return 'station_staff';
       if (r < 0.97) return 'delivery_worker';
       return 'security_guard';
     }
-    // Escalators, Long Corridor, Platform -> intense late-stage mix!
-    if (r < 0.15) return 'salaryman';
-    if (r < 0.26) return 'headphone_guy';
-    if (r < 0.36) return 'tourist';
-    if (r < 0.45) return 'ramen_customer';
-    if (r < 0.53) return 'sleeping_salaryman';
-    if (r < 0.61) return 'sumo';
-    if (r < 0.68) return 'chikan_otoko';
-    if (r < 0.78) return 'delivery_worker';
-    if (r < 0.87) return 'schoolgirl';
-    if (r < 0.93) return 'elderly_woman';
+    if (r < 0.14) return 'salaryman';
+    if (r < 0.24) return 'headphone_guy';
+    if (r < 0.34) return 'tourist';
+    if (r < 0.42) return 'ramen_customer';
+    if (r < 0.5) return 'sleeping_salaryman';
+    if (r < 0.58) return 'sumo';
+    if (r < 0.65) return 'chikan_otoko';
+    if (r < 0.74) return 'delivery_worker';
+    if (r < 0.82) return 'schoolgirl';
+    if (r < 0.88) return 'elderly_woman';
+    if (r < 0.94) return 'station_staff';
     return 'security_guard';
   }
 
@@ -217,9 +661,9 @@ export class NpcManager {
     progressRatio: number,
     obstacles: RunnerObstacle[]
   ): void {
-    if (z < -508) return; // Keep final boarding zone open
+    if (z < -(this.totalDistance - 12)) return;
 
-    const countInWave = progressRatio > 0.55 ? 2 : Math.random() < 0.5 ? 2 : 1;
+    const countInWave = progressRatio > 0.5 ? 2 : Math.random() < 0.55 ? 2 : 1;
     const usedLanes = new Set<number>();
 
     for (let w = 0; w < countInWave; w++) {
@@ -228,41 +672,53 @@ export class NpcManager {
         (n) => !n.active && n.archetype === targetArchetype
       );
       if (!candidate) {
-        candidate = this.pool.find((n) => !n.active);
+        candidate = this.pool.find(
+          (n) =>
+            !n.active &&
+            (!this.ruleFlags.chikanInstantLose || n.archetype !== 'security_guard') &&
+            (this.ruleFlags.isSamuraiStage || n.archetype !== 'ninja')
+        );
       }
       if (!candidate) return;
 
-      // Pick a lane clear of obstacles at this Z
-      let chosenLane = -1;
-      const laneOrder = [0, 1, 2, 3, 4].sort(() => Math.random() - 0.5);
-      for (const l of laneOrder) {
-        if (usedLanes.has(l)) continue;
-        const lx = LANE_XS[l];
-        const blocked = obstacles.some(
-          (obs) =>
-            lx > obs.minX - 0.5 &&
-            lx < obs.maxX + 0.5 &&
-            z > obs.minZ - 1.8 &&
-            z < obs.maxZ + 1.8
-        );
-        if (!blocked) {
-          chosenLane = l;
-          break;
-        }
-      }
+      const stats = createNpcPhysicsConfig(candidate.archetype, this.ruleFlags);
+      const isHazard =
+        stats.effectiveCategory === 'dangerous' ||
+        stats.effectiveCategory === 'chaser' ||
+        stats.effectiveCategory === 'obstacle';
+
+      const chosenLane = pickSafeSpawnLane(
+        z,
+        candidate.archetype,
+        isHazard,
+        usedLanes,
+        obstacles,
+        this.pool
+      );
       if (chosenLane === -1) continue;
       usedLanes.add(chosenLane);
 
       const lx = LANE_XS[chosenLane];
-      const profile = NPC_PROFILES[candidate.archetype];
+      candidate.physicsController.configure(stats, candidate);
       candidate.active = true;
+      candidate.aiState = 'patrol';
       candidate.state = 'walking';
       candidate.stateTimer = 0;
+      candidate.attackCooldownTimer = 0;
+      candidate.panicCooldown = 0;
+      candidate.projCooldown = 0.75 + Math.random() * 0.85;
+      candidate.shootPoseTimer = 0;
+      candidate.chainDepth = 0;
+      candidate.chainRootToken = 0;
+      candidate.canChainCollide = stats.canChainCollide;
+      candidate.hitToken = 0;
       candidate.alerted = false;
       candidate.dodgedAwarded = false;
-      candidate.pos.set(lx, 0, z + (Math.random() - 0.5) * 2.2);
+      this.resetSliceState(candidate);
+
+      const spawnZ = z + (Math.random() - 0.5) * 2.2;
+      candidate.pos.set(lx, this.groundYFn(spawnZ), spawnZ);
       candidate.baseX = lx;
-      // Most commuters walk toward the player (+Z) or slightly forward (-Z)
       candidate.walkDirZ =
         candidate.archetype === 'security_guard' || candidate.archetype === 'delivery_worker'
           ? 1
@@ -270,7 +726,7 @@ export class NpcManager {
             ? 1
             : -1;
       candidate.yaw = candidate.walkDirZ > 0 ? 0 : Math.PI;
-      candidate.baseSpeed = profile.speed * (0.9 + Math.random() * 0.22);
+      candidate.baseSpeed = stats.movementSpeed * (0.9 + Math.random() * 0.22);
       candidate.speechTimer = 0;
       candidate.speechCooldown = Math.random() * 2.0;
       candidate.speechLine = null;
@@ -287,8 +743,9 @@ export class NpcManager {
   }
 
   public spawnRamenExplosion(pos: THREE.Vector3): void {
+    const gy = this.groundYFn(pos.z);
     const bowl = new THREE.Mesh(this.bowlGeo, this.bowlMat);
-    bowl.position.set(pos.x, 1.15, pos.z);
+    bowl.position.set(pos.x, gy + 1.15, pos.z);
     this.scene.add(bowl);
     this.droppedProps.push({
       mesh: bowl,
@@ -300,7 +757,7 @@ export class NpcManager {
 
     for (let i = 0; i < 6; i++) {
       const noodle = new THREE.Mesh(this.noodleGeo, this.noodleMat);
-      noodle.position.set(pos.x, 1.15, pos.z);
+      noodle.position.set(pos.x, gy + 1.15, pos.z);
       this.scene.add(noodle);
       this.droppedProps.push({
         mesh: noodle,
@@ -317,9 +774,10 @@ export class NpcManager {
   }
 
   public spawnBoxScatter(pos: THREE.Vector3): void {
+    const gy = this.groundYFn(pos.z);
     for (let i = 0; i < 3; i++) {
       const box = new THREE.Mesh(this.boxGeo, this.boxMat);
-      box.position.set(pos.x, 0.7 + i * 0.3, pos.z);
+      box.position.set(pos.x, gy + 0.7 + i * 0.3, pos.z);
       this.scene.add(box);
       this.droppedProps.push({
         mesh: box,
@@ -335,10 +793,229 @@ export class NpcManager {
     }
   }
 
-  public triggerSumoShockwave(pos: THREE.Vector3): void {
-    this.shockwaveRing.position.set(pos.x, 0.08, pos.z);
+  public spawnCrashDebris(
+    pos: THREE.Vector3,
+    kind: 'briefcase' | 'phone' | 'suitcase' | 'sparks' | 'shield'
+  ): void {
+    const gy = this.groundYFn(pos.z);
+    if (kind === 'briefcase') {
+      const bag = new THREE.Mesh(this.briefcaseGeo, this.briefcaseMat);
+      bag.position.set(pos.x, gy + 0.9, pos.z);
+      this.scene.add(bag);
+      this.droppedProps.push({
+        mesh: bag,
+        vel: new THREE.Vector3((Math.random() - 0.5) * 7, 5.2, -3.2),
+        rotVel: new THREE.Vector3(8, 10, 9),
+        age: 0,
+        duration: 1.35,
+      });
+      for (let i = 0; i < 6; i++) {
+        const paper = new THREE.Mesh(this.paperGeo, this.paperMat);
+        paper.position.set(pos.x, gy + 1.15, pos.z);
+        this.scene.add(paper);
+        this.droppedProps.push({
+          mesh: paper,
+          vel: new THREE.Vector3(
+            (Math.random() - 0.5) * 7.5,
+            4.2 + Math.random() * 2.8,
+            (Math.random() - 0.5) * 5.5 - 2
+          ),
+          rotVel: new THREE.Vector3(9, 11, 13),
+          age: 0,
+          duration: 1.4,
+        });
+      }
+    } else if (kind === 'phone') {
+      const phone = new THREE.Mesh(this.phoneGeo, this.phoneMat);
+      phone.position.set(pos.x, gy + 1.25, pos.z);
+      this.scene.add(phone);
+      this.droppedProps.push({
+        mesh: phone,
+        vel: new THREE.Vector3((Math.random() - 0.5) * 6, 6.2, -3.5),
+        rotVel: new THREE.Vector3(14, 18, 12),
+        age: 0,
+        duration: 1.25,
+      });
+      this.spawnCrashDebris(pos, 'sparks');
+    } else if (kind === 'suitcase') {
+      const bag = new THREE.Mesh(this.suitcaseGeo, this.suitcaseMat);
+      bag.position.set(pos.x, gy + 0.65, pos.z);
+      this.scene.add(bag);
+      this.droppedProps.push({
+        mesh: bag,
+        vel: new THREE.Vector3((Math.random() - 0.5) * 6.5, 5.4, -3.8),
+        rotVel: new THREE.Vector3(7, 9, 8),
+        age: 0,
+        duration: 1.35,
+      });
+    } else if (kind === 'shield') {
+      for (let i = 0; i < 10; i++) {
+        const frag = new THREE.Mesh(this.sparkGeo, this.shieldFragMat);
+        frag.position.set(pos.x, gy + 1.0, pos.z);
+        this.scene.add(frag);
+        const angle = (i / 10) * Math.PI * 2;
+        this.droppedProps.push({
+          mesh: frag,
+          vel: new THREE.Vector3(
+            Math.cos(angle) * (5 + Math.random() * 3),
+            3.5 + Math.random() * 3.5,
+            Math.sin(angle) * (5 + Math.random() * 3)
+          ),
+          rotVel: new THREE.Vector3(14, 16, 12),
+          age: 0,
+          duration: 0.75,
+        });
+      }
+    } else {
+      for (let i = 0; i < 8; i++) {
+        const isSpark = i < 5;
+        const mesh = new THREE.Mesh(
+          isSpark ? this.sparkGeo : this.dustGeo,
+          isSpark ? this.sparkMat : this.dustMat
+        );
+        mesh.position.set(pos.x, gy + 0.75 + Math.random() * 0.45, pos.z);
+        this.scene.add(mesh);
+        this.droppedProps.push({
+          mesh,
+          vel: new THREE.Vector3(
+            (Math.random() - 0.5) * 8.5,
+            3.2 + Math.random() * 4.5,
+            (Math.random() - 0.5) * 7.5 - 1.5
+          ),
+          rotVel: new THREE.Vector3(12, 15, 10),
+          age: 0,
+          duration: isSpark ? 0.65 : 0.9,
+        });
+      }
+    }
+  }
+
+  public spawnGaijinGearDebris(pos: THREE.Vector3, piece: GaijinGearPiece): void {
+    const gy = this.groundYFn(pos.z);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    if (piece === 'helmet') {
+      const mesh = new THREE.Mesh(this.gearHelmetGeo, this.gearGoldMat);
+      mesh.position.set(pos.x, gy + 1.85, pos.z);
+      this.scene.add(mesh);
+      this.droppedProps.push({
+        mesh,
+        vel: new THREE.Vector3(side * (4.5 + Math.random() * 2.5), 7.8, 2.2),
+        rotVel: new THREE.Vector3(12, 16, 10),
+        age: 0,
+        duration: 1.45,
+      });
+    } else if (piece === 'pads') {
+      [-1, 1].forEach((s) => {
+        const pad = new THREE.Mesh(this.gearPadGeo, this.gearWhiteMat);
+        pad.position.set(pos.x + s * 0.35, gy + 1.48, pos.z);
+        this.scene.add(pad);
+        this.droppedProps.push({
+          mesh: pad,
+          vel: new THREE.Vector3(s * (4.8 + Math.random() * 2.0), 6.2, 1.5),
+          rotVel: new THREE.Vector3(11, 14, 13),
+          age: 0,
+          duration: 1.4,
+        });
+      });
+    } else if (piece === 'jersey') {
+      const jersey = new THREE.Mesh(this.gearJerseyGeo, this.gearCrimsonMat);
+      jersey.position.set(pos.x, gy + 1.15, pos.z);
+      this.scene.add(jersey);
+      this.droppedProps.push({
+        mesh: jersey,
+        vel: new THREE.Vector3(side * 4.2, 5.8, 2.6),
+        rotVel: new THREE.Vector3(9, 13, 11),
+        age: 0,
+        duration: 1.4,
+      });
+    } else {
+      [-1, 1].forEach((s) => {
+        const cleat = new THREE.Mesh(this.gearCleatGeo, this.gearGoldMat);
+        cleat.position.set(pos.x + s * 0.22, gy + 0.35, pos.z);
+        this.scene.add(cleat);
+        this.droppedProps.push({
+          mesh: cleat,
+          vel: new THREE.Vector3(s * (4.0 + Math.random() * 2.0), 5.6, 1.8),
+          rotVel: new THREE.Vector3(15, 11, 14),
+          age: 0,
+          duration: 1.35,
+        });
+      });
+    }
+  }
+
+  public spawnSamuraiArmorDebris(pos: THREE.Vector3, piece: SamuraiArmorPiece): void {
+    const gy = this.groundYFn(pos.z);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    if (piece === 'kabuto') {
+      const helmet = new THREE.Mesh(this.armorKabutoGeo, this.armorEbonyMat);
+      helmet.position.set(pos.x, gy + 1.82, pos.z);
+      this.scene.add(helmet);
+      this.droppedProps.push({
+        mesh: helmet,
+        vel: new THREE.Vector3(side * (4.2 + Math.random() * 2.2), 8.2, 2.0),
+        rotVel: new THREE.Vector3(12, 16, 11),
+        age: 0,
+        duration: 1.45,
+      });
+      [-1, 1].forEach((s) => {
+        const horn = new THREE.Mesh(this.armorHornGeo, this.gearGoldMat);
+        horn.position.set(pos.x + s * 0.14, gy + 1.98, pos.z);
+        this.scene.add(horn);
+        this.droppedProps.push({
+          mesh: horn,
+          vel: new THREE.Vector3(s * 5.2, 8.8, 1.4),
+          rotVel: new THREE.Vector3(15, 18, 14),
+          age: 0,
+          duration: 1.35,
+        });
+      });
+    } else if (piece === 'do') {
+      const cuirass = new THREE.Mesh(this.armorDoGeo, this.armorLacquerMat);
+      cuirass.position.set(pos.x, gy + 1.15, pos.z);
+      this.scene.add(cuirass);
+      this.droppedProps.push({
+        mesh: cuirass,
+        vel: new THREE.Vector3(side * 4.5, 6.4, 2.4),
+        rotVel: new THREE.Vector3(9, 13, 10),
+        age: 0,
+        duration: 1.45,
+      });
+    } else if (piece === 'sode') {
+      [-1, 1].forEach((s) => {
+        const sode = new THREE.Mesh(this.armorSodeGeo, this.armorLacquerMat);
+        sode.position.set(pos.x + s * 0.42, gy + 1.42, pos.z);
+        this.scene.add(sode);
+        this.droppedProps.push({
+          mesh: sode,
+          vel: new THREE.Vector3(s * (5.0 + Math.random() * 1.8), 6.8, 1.5),
+          rotVel: new THREE.Vector3(12, 15, 12),
+          age: 0,
+          duration: 1.4,
+        });
+      });
+    } else {
+      [-1, 1].forEach((s) => {
+        const shin = new THREE.Mesh(this.armorSuneateGeo, this.armorEbonyMat);
+        shin.position.set(pos.x + s * 0.2, gy + 0.45, pos.z);
+        this.scene.add(shin);
+        this.droppedProps.push({
+          mesh: shin,
+          vel: new THREE.Vector3(s * (4.0 + Math.random() * 2.0), 5.8, 1.9),
+          rotVel: new THREE.Vector3(14, 11, 15),
+          age: 0,
+          duration: 1.35,
+        });
+      });
+    }
+  }
+
+  public triggerSumoShockwave(pos: THREE.Vector3, colorHex = 0xfacc15): void {
+    this.shockwaveRing.position.set(pos.x, this.groundYFn(pos.z) + 0.08, pos.z);
     this.shockwaveRing.scale.set(1, 1, 1);
-    (this.shockwaveRing.material as THREE.MeshBasicMaterial).opacity = 0.95;
+    const mat = this.shockwaveRing.material as THREE.MeshBasicMaterial;
+    mat.color.setHex(colorHex);
+    mat.opacity = 0.95;
     this.shockwaveRing.visible = true;
     this.shockwaveAge = 0;
   }
@@ -350,6 +1027,38 @@ export class NpcManager {
     this.droppedProps.length = 0;
   }
 
+  private trySpawnProjectile(
+    npc: RunnerNpc,
+    kind: 'shuriken' | 'bullet',
+    playerPos: THREE.Vector3
+  ): boolean {
+    let activeCount = 0;
+    for (const p of this.projectiles) {
+      if (p.active) activeCount += 1;
+    }
+    if (activeCount >= 5) return false;
+
+    const slot = this.projectiles.find((p) => !p.active && p.kind === kind);
+    if (!slot) return false;
+
+    const dz = playerPos.z - npc.pos.z; // positive when ahead
+    const speedZ = kind === 'bullet' ? 16.8 : 14.8;
+    const estTravel = Math.max(0.35, dz / speedZ);
+    const aimOffset = kind === 'bullet' ? (Math.random() - 0.5) * 1.35 : (Math.random() - 0.5) * 0.55;
+    const vx = THREE.MathUtils.clamp((playerPos.x + aimOffset - npc.pos.x) / estTravel, -4.4, 4.4);
+
+    slot.active = true;
+    slot.deflected = false;
+    slot.dodgedAwarded = false;
+    slot.age = 0;
+    slot.pos.set(npc.pos.x, npc.pos.y + 1.06, npc.pos.z + 0.65);
+    slot.vel.set(vx, 0, speedZ);
+    slot.mesh.position.copy(slot.pos);
+    slot.mesh.rotation.set(0, Math.atan2(vx, speedZ), 0);
+    slot.mesh.visible = true;
+    return true;
+  }
+
   public update(
     delta: number,
     elapsed: number,
@@ -359,13 +1068,15 @@ export class NpcManager {
     obstacles: RunnerObstacle[],
     showIndicators: boolean,
     isPlaying: boolean,
-    onSecuritySpot: () => void
+    onSecuritySpot: () => void,
+    onPairCollision?: (event: PairCollisionEvent) => void,
+    onProjectileFired?: (kind: 'shuriken' | 'bullet', npc: RunnerNpc) => void
   ): { chaserActive: boolean } {
-    // 1. Spawn new waves ahead of the player continuously
+    // 1. Spawn new waves ahead of player continuously
     if (isPlaying) {
       const spawnHorizon = playerPos.z - 86;
       const spacing = THREE.MathUtils.lerp(10.2, 6.8, progressRatio);
-      while (this.nextSpawnZ > spawnHorizon && this.nextSpawnZ > -510) {
+      while (this.nextSpawnZ > spawnHorizon && this.nextSpawnZ > -(this.totalDistance - 10)) {
         this.spawnWaveAt(this.nextSpawnZ, zoneId, progressRatio, obstacles);
         this.nextSpawnZ -= spacing;
       }
@@ -385,7 +1096,7 @@ export class NpcManager {
       }
     }
 
-    // 3. Update dropped ramen & delivery parcel particles
+    // 3. Update dropped props & crash debris
     for (let i = this.droppedProps.length - 1; i >= 0; i--) {
       const dp = this.droppedProps[i];
       dp.age += delta;
@@ -396,8 +1107,9 @@ export class NpcManager {
       }
       dp.vel.y -= 16 * delta;
       dp.mesh.position.addScaledVector(dp.vel, delta);
-      if (dp.mesh.position.y < 0.14) {
-        dp.mesh.position.y = 0.14;
+      const dpFloorY = this.groundYFn(dp.mesh.position.z) + 0.14;
+      if (dp.mesh.position.y < dpFloorY) {
+        dp.mesh.position.y = dpFloorY;
         dp.vel.y *= -0.4;
         dp.vel.x *= 0.7;
         dp.vel.z *= 0.7;
@@ -406,7 +1118,30 @@ export class NpcManager {
       dp.mesh.rotation.y += dp.rotVel.y * delta;
     }
 
-    // 4. Update all active pooled NPCs
+    // 3b. Update Stage 3 Enemy Projectiles (Shurikens & Police Bullets)
+    for (const p of this.projectiles) {
+      if (!p.active) continue;
+      p.age += delta;
+      p.pos.addScaledVector(p.vel, delta);
+      if (p.deflected) {
+        p.vel.y -= 18 * delta;
+      } else {
+        p.pos.y = this.groundYFn(p.pos.z) + 1.05;
+      }
+      p.mesh.position.copy(p.pos);
+      if (p.kind === 'shuriken') {
+        p.mesh.rotation.y += delta * 24;
+        p.mesh.rotation.z += delta * 6;
+      } else if (p.deflected) {
+        p.mesh.rotation.x += delta * 14;
+      }
+      if (p.age > 3.0 || p.pos.z > playerPos.z + 9 || p.pos.z < playerPos.z - 55) {
+        p.active = false;
+        p.mesh.visible = false;
+      }
+    }
+
+    // 4. Separate AI, Physics & Animation updates for all active pooled NPCs
     let chaserActive = false;
     let activeBubbleCount = 0;
     for (const n of this.pool) {
@@ -427,126 +1162,53 @@ export class NpcManager {
         npc.speechCooldown = Math.max(0, npc.speechCooldown - delta);
       }
 
-      // Recycle once behind camera
       if (npc.pos.z > playerPos.z + 13) {
         this.deactivate(npc);
         continue;
       }
 
-      if (npc.state === 'knocked') {
-        npc.stateTimer -= delta;
-        npc.pos.addScaledVector(npc.knockVel, delta);
-        npc.knockVel.multiplyScalar(Math.exp(-2.8 * delta));
-        npc.model.rig.rotation.y += npc.spinRate * delta;
-        npc.model.rig.rotation.x = Math.sin((1 - npc.stateTimer / 0.9) * Math.PI) * -1.1;
-        npc.model.rig.position.y = Math.max(
-          0,
-          Math.sin((1 - npc.stateTimer / 0.9) * Math.PI) * 1.85
-        );
-        npc.model.root.position.copy(npc.pos);
-        if (npc.stateTimer <= 0) {
-          this.deactivate(npc);
+      const npcGroundY = this.groundYFn(npc.pos.z);
+
+      if (npc.aiState === 'knocked') {
+        npc.physicsController.stepMotion(npc, delta, this.deactivate, npcGroundY);
+        if (npc.active) {
+          updateNpcAnimation(npc, delta, elapsed, playerPos, showIndicators);
         }
         continue;
       }
 
-      // Per-archetype movement AI
-      const distToPlayerZ = playerPos.z - npc.pos.z; // positive when NPC is ahead (-Z)
+      const aiRes = updateNpcAi(npc, delta, playerPos, isPlaying, onSecuritySpot);
+      npc.pos.y = this.groundYFn(npc.pos.z);
+      if (aiRes.chaserActive) chaserActive = true;
 
-      if (npc.archetype === 'security_guard' && isPlaying) {
-        // Security Guard actively spots and steers toward player's lane!
-        if (distToPlayerZ < 30 && distToPlayerZ > -6) {
-          chaserActive = true;
-          if (!npc.alerted) {
-            npc.alerted = true;
-            npc.state = 'chasing';
-            onSecuritySpot();
+      // Stage 3 Ranged Attacks: Ninjas throw shurikens & Police fire Koban blasters!
+      if (
+        this.ruleFlags.isSamuraiStage &&
+        isPlaying &&
+        playerPos.z < -10 &&
+        (npc.archetype === 'ninja' || npc.archetype === 'security_guard')
+      ) {
+        npc.projCooldown = Math.max(0, npc.projCooldown - delta);
+        const dzAhead = playerPos.z - npc.pos.z;
+        if (
+          npc.projCooldown <= 0 &&
+          dzAhead > 8.5 &&
+          dzAhead < 34 &&
+          Math.abs(npc.pos.x - playerPos.x) < 6.2
+        ) {
+          const kind = npc.archetype === 'ninja' ? 'shuriken' : 'bullet';
+          if (this.trySpawnProjectile(npc, kind, playerPos)) {
+            npc.projCooldown =
+              kind === 'shuriken' ? 2.3 + Math.random() * 0.9 : 2.0 + Math.random() * 0.85;
+            npc.shootPoseTimer = 0.28;
+            onProjectileFired?.(kind, npc);
           }
-          const dx = playerPos.x - npc.pos.x;
-          npc.pos.x += THREE.MathUtils.clamp(dx * 2.4, -3.4, 3.4) * delta;
-          npc.pos.z += npc.baseSpeed * 0.92 * delta;
-          npc.yaw = Math.atan2(playerPos.x - npc.pos.x, Math.max(1, playerPos.z - npc.pos.z));
-        } else {
-          npc.pos.z += npc.baseSpeed * 0.5 * delta;
-        }
-      } else if (npc.archetype === 'sleeping_salaryman') {
-        // Sways drunkenly/sleepily across adjacent lanes!
-        npc.swayPhase += delta * 2.1;
-        npc.pos.x = THREE.MathUtils.clamp(
-          npc.baseX + Math.sin(npc.swayPhase) * 1.8,
-          -4.8,
-          4.8
-        );
-        npc.pos.z += npc.walkDirZ * npc.baseSpeed * delta;
-        npc.yaw = npc.walkDirZ > 0 ? Math.cos(npc.swayPhase) * 0.35 : Math.PI;
-      } else if (npc.archetype === 'chikan_otoko') {
-        // Rare sneaky creep darts nervously across lanes trying to slip past!
-        npc.swayPhase += delta * 3.1;
-        npc.pos.x = THREE.MathUtils.clamp(
-          npc.baseX + Math.sin(npc.swayPhase) * 2.1,
-          -4.6,
-          4.6
-        );
-        npc.pos.z += -npc.baseSpeed * 0.55 * delta; // scurrying ahead slightly
-        npc.yaw = Math.PI + Math.cos(npc.swayPhase) * 0.45;
-      } else if (npc.archetype === 'delivery_worker') {
-        // Steady moving cart obstacle down its lane
-        npc.pos.z += npc.baseSpeed * delta;
-        npc.yaw = 0;
-      } else {
-        npc.pos.z += npc.walkDirZ * npc.baseSpeed * delta;
-      }
-
-      // Limb animations
-      npc.walkPhase += delta * (npc.state === 'chasing' ? 12 : npc.baseSpeed * 2.9);
-      const swing = Math.sin(npc.walkPhase) * 0.58;
-      npc.model.leftLeg.rotation.x = swing;
-      npc.model.rightLeg.rotation.x = -swing;
-
-      if (npc.archetype === 'headphone_guy') {
-        npc.model.head.rotation.x = 0.44;
-        npc.model.rightArm.rotation.x = -0.95;
-        npc.model.leftArm.rotation.x = -swing * 0.4;
-      } else if (npc.archetype === 'sleeping_salaryman') {
-        npc.model.head.rotation.x = 0.5 + Math.sin(elapsed * 3) * 0.12;
-        npc.model.rig.rotation.z = Math.sin(npc.swayPhase) * 0.14;
-        if (npc.model.zzzGroup) {
-          npc.model.zzzGroup.position.y = 0.32 + Math.sin(elapsed * 4) * 0.06;
-        }
-      } else if (npc.archetype === 'ramen_customer') {
-        npc.model.leftArm.rotation.x = -0.85;
-        npc.model.rightArm.rotation.x = -0.85;
-      } else if (npc.archetype === 'delivery_worker') {
-        npc.model.leftArm.rotation.x = -0.95;
-        npc.model.rightArm.rotation.x = -0.95;
-      } else if (npc.archetype === 'security_guard' && npc.state === 'chasing') {
-        npc.model.rightArm.rotation.x = -1.1 + Math.sin(elapsed * 14) * 0.35;
-        npc.model.leftArm.rotation.x = swing * 0.9;
-      } else if (npc.archetype === 'chikan_otoko') {
-        npc.model.head.rotation.y = Math.sin(elapsed * 6) * 0.45;
-        npc.model.rig.rotation.x = 0.16;
-        npc.model.leftArm.rotation.x = -0.55 + swing * 0.6;
-        npc.model.rightArm.rotation.x = -0.55 - swing * 0.6;
-      } else {
-        npc.model.leftArm.rotation.x = -swing * 0.75;
-        npc.model.rightArm.rotation.x = swing * 0.75;
-      }
-
-      // Indicator ring pulse
-      if (npc.model.indicatorRing && showIndicators) {
-        const d = Math.hypot(npc.pos.x - playerPos.x, npc.pos.z - playerPos.z);
-        const mat = npc.model.indicatorRing.material as THREE.MeshBasicMaterial;
-        if (npc.category === 'dangerous' || npc.category === 'chaser') {
-          mat.opacity = d < 8 ? 0.75 + Math.sin(elapsed * 12) * 0.2 : 0.42;
-        } else {
-          mat.opacity = d < 8 ? 0.55 : 0.25;
         }
       }
 
-      npc.model.root.position.copy(npc.pos);
-      npc.model.root.rotation.y = npc.yaw;
+      updateNpcAnimation(npc, delta, elapsed, playerPos, showIndicators);
 
-      // Trigger Japanese thought/speech bubbles when player is approaching
+      // Speech / Thought Bubbles on approach
       if (isPlaying) {
         const dist = Math.hypot(npc.pos.x - playerPos.x, npc.pos.z - playerPos.z);
         if (
@@ -556,17 +1218,30 @@ export class NpcManager {
           npc.speechCooldown <= 0 &&
           activeBubbleCount < 3
         ) {
+          const effCat = npc.stats.effectiveCategory;
           npc.speechLine = pickRandomDialogue(npc.archetype, 'near');
           npc.speechTimer = 2.0;
           npc.speechCooldown = 5.5 + Math.random() * 3.0;
           npc.speechStyle =
-            npc.category === 'dangerous' || npc.category === 'chaser'
-              ? 'speech'
-              : 'thought';
+            effCat === 'dangerous' || effCat === 'chaser' ? 'speech' : 'thought';
           npc.speechIsBump = false;
           activeBubbleCount += 1;
         }
       }
+    }
+
+    // 5. NPC-to-NPC bowling & nervous panic collisions (capped at 3 impacts per chain)
+    if (isPlaying && onPairCollision) {
+      if (this.chainImpactCounts.size > 250) {
+        const firstKey = this.chainImpactCounts.keys().next().value;
+        if (firstKey !== undefined) this.chainImpactCounts.delete(firstKey);
+      }
+      NPCPhysicsController.resolveCrowdBowling(
+        this.pool,
+        () => this.allocHitToken(),
+        this.chainImpactCounts,
+        onPairCollision
+      );
     }
 
     return { chaserActive };
@@ -574,11 +1249,51 @@ export class NpcManager {
 
   public dispose(): void {
     this.clearDroppedProps();
+    this.clearProjectiles();
+    for (const p of this.projectiles) {
+      this.scene.remove(p.mesh);
+    }
+    this.projectiles.length = 0;
     this.bowlGeo.dispose();
     this.bowlMat.dispose();
     this.noodleGeo.dispose();
     this.noodleMat.dispose();
     this.boxGeo.dispose();
     this.boxMat.dispose();
+    this.paperGeo.dispose();
+    this.paperMat.dispose();
+    this.briefcaseGeo.dispose();
+    this.briefcaseMat.dispose();
+    this.phoneGeo.dispose();
+    this.phoneMat.dispose();
+    this.suitcaseGeo.dispose();
+    this.suitcaseMat.dispose();
+    this.sparkGeo.dispose();
+    this.sparkMat.dispose();
+    this.dustGeo.dispose();
+    this.dustMat.dispose();
+    this.shieldFragMat.dispose();
+    this.gearHelmetGeo.dispose();
+    this.gearPadGeo.dispose();
+    this.gearJerseyGeo.dispose();
+    this.gearCleatGeo.dispose();
+    this.gearGoldMat.dispose();
+    this.gearCrimsonMat.dispose();
+    this.gearWhiteMat.dispose();
+    this.armorKabutoGeo.dispose();
+    this.armorHornGeo.dispose();
+    this.armorDoGeo.dispose();
+    this.armorSodeGeo.dispose();
+    this.armorSuneateGeo.dispose();
+    this.armorLacquerMat.dispose();
+    this.armorEbonyMat.dispose();
+    this.shurikenBladeGeo.dispose();
+    this.shurikenCoreGeo.dispose();
+    this.shurikenMetalMat.dispose();
+    this.shurikenGlowMat.dispose();
+    this.bulletBodyGeo.dispose();
+    this.bulletTrailGeo.dispose();
+    this.bulletGoldMat.dispose();
+    this.bulletGlowMat.dispose();
   }
 }

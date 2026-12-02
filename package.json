@@ -1,7 +1,19 @@
 {
-  "name": "react-example",
-  "private": true,
-  "version": "0.0.0",
+  "name": "bumping-man",
+  "private": false,
+  "version": "1.0.0",
+  "description": "A chaotic dark-comedy 3D Japanese station arcade runner built with React 19, TypeScript, Three.js, Tailwind CSS, and procedural Web Audio.",
+  "license": "MIT",
+  "keywords": [
+    "threejs",
+    "webgl",
+    "arcade-game",
+    "react",
+    "typescript",
+    "web-audio-api",
+    "3d-runner",
+    "tokyo"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",

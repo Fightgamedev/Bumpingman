@@ -6,21 +6,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameEngine } from './game/GameEngine';
 import {
+  DailyChallengeConfig,
+  DailyChallengeRecord,
   FloatingPopup,
-  GAME_LEVELS,
   GameOverSummary,
   GameScreen,
   GameSettings,
+  getLevelById,
   HighScoreEntry,
   HudSnapshot,
-  TOTAL_TRACK_DISTANCE,
-  TRAIN_DEPARTURE_SECONDS,
+  LevelId,
+  ResolvedQualityTier,
 } from './types/game';
+import {
+  formatCountdownUntilReset,
+  getDailyChallenge,
+  getTodayUtcKey,
+} from './game/dailyChallenge';
 import {
   clearHighScores,
   getBestScore,
+  loadDailyRecord,
   loadHighScores,
   loadSettings,
+  recordDailyAttempt,
   saveHighScore,
   saveSettings,
 } from './utils/storage';
@@ -28,6 +37,7 @@ import { MainMenu } from './components/MainMenu';
 import { GameplayHud } from './components/GameplayHud';
 import { MobileControls } from './components/MobileControls';
 import {
+  DailyChallengeModal,
   GameOverModal,
   HighScoresModal,
   LevelsModal,
@@ -37,63 +47,203 @@ import {
 } from './components/Modals';
 import { soundEngine } from './audio/soundEngine';
 
-const INITIAL_HUD: HudSnapshot = {
-  score: 0,
-  bumps: 0,
-  combo: 0,
-  comboName: null,
-  multiplier: 1,
-  comboTimerRatio: 0,
-  maxCombo: 0,
-  perfectBumps: 0,
-  obstaclesDodged: 0,
-  timeRemaining: TRAIN_DEPARTURE_SECONDS,
-  distanceMeters: 0,
-  totalMeters: TOTAL_TRACK_DISTANCE,
-  progressRatio: 0,
-  currentZoneName: 'Station Entrance',
-  currentZoneJapanese: '中央口エントランス',
-  lives: 3,
-  maxLives: 5,
-  dangerLevel: 0,
-  nearestDangerLabel: null,
-  chaserActive: false,
-  isFinalSprint: false,
-  warningMessage: null,
-  comboBanner: null,
-  dashCooldownRatio: 0,
-  speedKmh: 24,
-  isJumping: false,
-  isSliding: false,
-  speechBubbles: [],
-};
+function makeInitialHud(
+  levelId: LevelId = 'tokyo-station',
+  daily?: DailyChallengeConfig
+): HudSnapshot {
+  if (levelId === 'daily-challenge' && daily) {
+    return {
+      levelId: 'daily-challenge',
+      levelNumber: 0,
+      levelName: daily.title,
+      characterId: daily.characterId,
+      characterName: daily.characterName,
+      trainLabel: daily.trainName,
+      departureTimeLabel: daily.departureTimeLabel,
+      platformLabel: daily.platformLabel,
+      shortPlatformLabel: daily.shortPlatformLabel,
+      onlyStaffFoul: daily.onlyStaffFoul,
+      isKawaiiTheme: daily.characterId === 'school_kid',
+      isSamuraiStage: daily.characterId === 'samurai',
+      isDailyChallenge: true,
+      dailyDateKey: daily.dateKey,
+      dailyConstraintLabel: daily.constraintLabel,
+      dailyObjectiveLabel: daily.objectiveLabel,
+      dailyObjectiveProgress: '',
+      dailyObjectiveMet: false,
+      dailyNoJump: daily.noJumping,
+      dailyNoAbilities: daily.noAbilities,
+      score: 0,
+      bumps: 0,
+      combo: 0,
+      comboName: null,
+      multiplier: 1,
+      comboTimerRatio: 0,
+      maxCombo: 0,
+      perfectBumps: 0,
+      obstaclesDodged: 0,
+      timeRemaining: daily.durationSeconds,
+      distanceMeters: 0,
+      totalMeters: daily.totalMeters,
+      progressRatio: 0,
+      currentZoneName: daily.zones[0].name,
+      currentZoneJapanese: daily.zones[0].japaneseName,
+      lives: daily.startLives,
+      maxLives: daily.maxLives,
+      dangerLevel: 0,
+      nearestDangerLabel: null,
+      chaserActive: false,
+      isFinalSprint: false,
+      warningMessage: null,
+      comboBanner: null,
+      dashCooldownRatio: 0,
+      speedKmh: 24,
+      isJumping: false,
+      isSliding: false,
+      comboCharge: 0,
+      feverActive: false,
+      feverTimerRatio: 0,
+      shieldActive: false,
+      activePerkLabel: null,
+      crashFlashRatio: 0,
+      bumpFlashRatio: 0,
+      impactShakePx: 0,
+      speechBubbles: [],
+    };
+  }
+
+  const level = getLevelById(levelId);
+  return {
+    levelId: level.id,
+    levelNumber: level.number,
+    levelName: level.name,
+    characterId: level.characterId,
+    characterName: level.characterName,
+    trainLabel: level.trainName,
+    departureTimeLabel: level.departureTimeLabel,
+    platformLabel: level.platformLabel,
+    shortPlatformLabel: level.shortPlatformLabel,
+    onlyStaffFoul: level.onlyStaffFoul,
+    staffBumpable: level.staffBumpable,
+    chikanInstantLose: level.chikanInstantLose,
+    isKawaiiTheme: level.isKawaiiTheme,
+    isSamuraiStage: level.isSamuraiStage,
+    isDrunkStage: level.isDrunkStage,
+    isGaijinStage: level.isGaijinStage,
+    gaijinGear: level.isGaijinStage
+      ? { helmet: true, pads: true, jersey: true, cleats: true }
+      : undefined,
+    gaijinRageRatio: 0,
+    gaijinWeedRatio: 0,
+    trainCrossingAlert: false,
+    sakeMeter: level.isDrunkStage ? 100 : undefined,
+    isDrunkSpinning: false,
+    nearTrackEdge: false,
+    nearTrackEdgeSide: null,
+    drunkLevelLabel: level.isDrunkStage ? 'TIPSY' : undefined,
+    recentSakeCount: level.isDrunkStage ? 0 : undefined,
+    isVomiting: false,
+    vomitCooldownRemaining: 0,
+    isStageIntro: Boolean(level.isDrunkStage),
+    introCountdown: level.isDrunkStage ? 4 : 0,
+    score: 0,
+    bumps: 0,
+    combo: 0,
+    comboName: null,
+    multiplier: 1,
+    comboTimerRatio: 0,
+    maxCombo: 0,
+    perfectBumps: 0,
+    obstaclesDodged: 0,
+    timeRemaining: level.durationSeconds,
+    distanceMeters: 0,
+    totalMeters: level.totalMeters,
+    progressRatio: 0,
+    currentZoneName: level.zones[0].name,
+    currentZoneJapanese: level.zones[0].japaneseName,
+    lives: level.isGaijinStage ? 1 : 3,
+    maxLives: level.isGaijinStage ? 1 : 5,
+    dangerLevel: 0,
+    nearestDangerLabel: null,
+    chaserActive: false,
+    isFinalSprint: false,
+    warningMessage: null,
+    comboBanner: null,
+    dashCooldownRatio: 0,
+    speedKmh: 24,
+    isJumping: false,
+    isSliding: false,
+    comboCharge: 0,
+    feverActive: false,
+    feverTimerRatio: 0,
+    shieldActive: false,
+    activePerkLabel: null,
+    crashFlashRatio: 0,
+    bumpFlashRatio: 0,
+    impactShakePx: 0,
+    speechBubbles: [],
+  };
+}
 
 type ActiveModal =
   | null
   | 'highscores'
   | 'settings'
   | 'guide'
-  | 'levels';
+  | 'levels'
+  | 'daily';
 
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
 
   const [screen, setScreen] = useState<GameScreen>('menu');
+  const [selectedLevelId, setSelectedLevelId] =
+    useState<LevelId>('tokyo-station');
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [highScores, setHighScores] = useState<HighScoreEntry[]>(() =>
     loadHighScores()
   );
-  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+
+  const [dailyChallenge, setDailyChallenge] = useState<DailyChallengeConfig>(
+    () => getDailyChallenge()
+  );
+  const [dailyRecord, setDailyRecord] = useState<DailyChallengeRecord>(() =>
+    loadDailyRecord()
+  );
+  const [dailyCountdown, setDailyCountdown] = useState<string>(() =>
+    formatCountdownUntilReset()
+  );
+
+  const [hud, setHud] = useState<HudSnapshot>(() =>
+    makeInitialHud('tokyo-station')
+  );
   const [popups, setPopups] = useState<FloatingPopup[]>([]);
   const [gameOverSummary, setGameOverSummary] =
     useState<GameOverSummary | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [detectedQualityTier, setDetectedQualityTier] =
+    useState<ResolvedQualityTier>('medium');
 
   const bestScoreRef = useRef<number>(getBestScore());
-  bestScoreRef.current =
-    highScores.length > 0 ? highScores[0].score : 0;
+  bestScoreRef.current = highScores.length > 0 ? highScores[0].score : 0;
+
+  // Live 24-hour UTC reset countdown & automatic midnight rollover
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = new Date();
+      const todayKey = getTodayUtcKey(now);
+      setDailyCountdown(formatCountdownUntilReset(now));
+      setDailyChallenge((prev) => {
+        if (prev.dateKey === todayKey) return prev;
+        const fresh = getDailyChallenge(todayKey);
+        setDailyRecord(loadDailyRecord(todayKey));
+        return fresh;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const mountEl = canvasMountRef.current;
@@ -108,6 +258,15 @@ export default function App() {
           setPopups((prev) => [...prev.slice(-8), popup]);
         },
         onGameOver: (summary) => {
+          if (summary.isDailyChallenge && summary.dailyDateKey) {
+            const nextRec = recordDailyAttempt(
+              summary.dailyDateKey,
+              summary.score,
+              Boolean(summary.dailyCompleted)
+            );
+            setDailyRecord(nextRec);
+          }
+
           const updatedScores = saveHighScore({
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             score: summary.score,
@@ -115,7 +274,7 @@ export default function App() {
             maxCombo: summary.maxCombo,
             perfectBumps: summary.perfectBumps,
             obstaclesDodged: summary.obstaclesDodged,
-            levelId: 'tokyo-station',
+            levelId: summary.levelId,
             outcome: summary.outcome,
             date: new Date().toISOString(),
           });
@@ -130,13 +289,16 @@ export default function App() {
       });
 
       engineRef.current = engine;
+      setDetectedQualityTier(engine.getDetectedQualityTier());
       return () => {
         engine.dispose();
         engineRef.current = null;
       };
     } catch (err) {
       setWebglError(
-        err instanceof Error ? err.message : 'Unable to initialize 3D WebGL scene.'
+        err instanceof Error
+          ? err.message
+          : 'Unable to initialize 3D WebGL scene.'
       );
       return undefined;
     }
@@ -158,16 +320,53 @@ export default function App() {
     engineRef.current?.updateSettings(next);
   }, []);
 
-  const handleStartGame = useCallback(() => {
+  const handleSelectLevel = useCallback(
+    (levelId: LevelId) => {
+      soundEngine.playUiClick();
+      setSelectedLevelId(levelId);
+      if (levelId === 'daily-challenge') {
+        setHud(makeInitialHud('daily-challenge', dailyChallenge));
+        engineRef.current?.previewDailyChallenge(dailyChallenge);
+      } else {
+        setHud(makeInitialHud(levelId));
+        engineRef.current?.previewLevel(levelId);
+      }
+    },
+    [dailyChallenge]
+  );
+
+  const handleStartDaily = useCallback(() => {
+    const freshDaily = getDailyChallenge();
+    setDailyChallenge(freshDaily);
+    setDailyRecord(loadDailyRecord(freshDaily.dateKey));
     soundEngine.playUiClick();
+    setSelectedLevelId('daily-challenge');
     setActiveModal(null);
     setGameOverSummary(null);
     setPopups([]);
-    setHud(INITIAL_HUD);
-    const level = GAME_LEVELS[0];
-    engineRef.current?.startNewRun(level.durationSeconds);
+    setHud(makeInitialHud('daily-challenge', freshDaily));
+    engineRef.current?.startDailyRun(freshDaily);
     setScreen('playing');
   }, []);
+
+  const handleStartGame = useCallback(
+    (levelId?: LevelId) => {
+      const targetId = levelId ?? selectedLevelId;
+      if (targetId === 'daily-challenge') {
+        handleStartDaily();
+        return;
+      }
+      soundEngine.playUiClick();
+      setSelectedLevelId(targetId);
+      setActiveModal(null);
+      setGameOverSummary(null);
+      setPopups([]);
+      setHud(makeInitialHud(targetId));
+      engineRef.current?.startNewRun(targetId);
+      setScreen('playing');
+    },
+    [selectedLevelId, handleStartDaily]
+  );
 
   const handlePause = useCallback(() => {
     soundEngine.playUiClick();
@@ -232,6 +431,10 @@ export default function App() {
     engineRef.current?.triggerBumpDash();
   }, []);
 
+  const handleFeverPress = useCallback(() => {
+    engineRef.current?.triggerFeverBlast();
+  }, []);
+
   return (
     <main className="relative h-full w-full overflow-hidden bg-slate-950">
       <div
@@ -252,8 +455,20 @@ export default function App() {
 
       {screen === 'menu' && (
         <MainMenu
+          selectedLevelId={selectedLevelId}
+          onSelectLevel={handleSelectLevel}
           bestScore={bestScoreRef.current}
-          onPlay={handleStartGame}
+          dailyChallenge={dailyChallenge}
+          dailyRecord={dailyRecord}
+          dailyResetCountdown={dailyCountdown}
+          onPlay={() => handleStartGame(selectedLevelId)}
+          onPlayDaily={handleStartDaily}
+          onOpenDailyModal={() => {
+            soundEngine.playUiClick();
+            setSelectedLevelId('daily-challenge');
+            engineRef.current?.previewDailyChallenge(dailyChallenge);
+            setActiveModal('daily');
+          }}
           onOpenHighScores={() => {
             soundEngine.playUiClick();
             setActiveModal('highscores');
@@ -275,24 +490,44 @@ export default function App() {
 
       {screen === 'playing' && (
         <>
-          <GameplayHud hud={hud} popups={popups} onPause={handlePause} />
-          <MobileControls
-            onJoystickMove={handleJoystickMove}
-            onStepLane={handleStepLane}
-            onJumpPress={handleJumpPress}
-            onSlidePress={handleSlidePress}
-            onBumpPress={handleBumpPress}
-            dashCooldownRatio={hud.dashCooldownRatio}
-            isJumping={hud.isJumping}
-            isSliding={hud.isSliding}
+          <GameplayHud
+            hud={hud}
+            popups={popups}
+            onPause={handlePause}
+            onSkipIntro={() => engineRef.current?.skipStageIntro()}
           />
+          {!hud.isStageIntro && (
+            <MobileControls
+              onJoystickMove={handleJoystickMove}
+              onStepLane={handleStepLane}
+              onJumpPress={handleJumpPress}
+              onSlidePress={handleSlidePress}
+              onBumpPress={handleBumpPress}
+              onFeverPress={handleFeverPress}
+              dashCooldownRatio={hud.dashCooldownRatio}
+              isJumping={hud.isJumping}
+              isSliding={hud.isSliding}
+              combo={hud.combo}
+              comboCharge={hud.comboCharge}
+              feverActive={hud.feverActive}
+              characterId={hud.characterId}
+              isKawaiiTheme={hud.isKawaiiTheme}
+              noJump={hud.dailyNoJump}
+              noAbilities={hud.dailyNoAbilities}
+            />
+          )}
         </>
       )}
 
       {screen === 'paused' && !activeModal && (
         <PauseModal
+          trainLabel={
+            selectedLevelId === 'daily-challenge'
+              ? dailyChallenge.trainName
+              : getLevelById(selectedLevelId).trainName
+          }
           onResume={handleResume}
-          onRestart={handleStartGame}
+          onRestart={() => handleStartGame(selectedLevelId)}
           onSettings={() => {
             soundEngine.playUiClick();
             setActiveModal('settings');
@@ -304,8 +539,32 @@ export default function App() {
       {screen === 'gameover' && gameOverSummary && (
         <GameOverModal
           summary={gameOverSummary}
-          onRetry={handleStartGame}
+          onRetry={() => handleStartGame(gameOverSummary.levelId)}
+          onNextLevel={
+            gameOverSummary.levelId === 'tokyo-station'
+              ? () => handleStartGame('shinjuku-express')
+              : gameOverSummary.levelId === 'shinjuku-express'
+                ? () => handleStartGame('kyoto-samurai')
+                : gameOverSummary.levelId === 'kyoto-samurai'
+                  ? () => handleStartGame('osaka-dotonbori')
+                  : gameOverSummary.levelId === 'osaka-dotonbori'
+                    ? () => handleStartGame('shibuya-crossing')
+                    : undefined
+          }
           onMainMenu={handleReturnToMenu}
+        />
+      )}
+
+      {activeModal === 'daily' && (
+        <DailyChallengeModal
+          daily={dailyChallenge}
+          record={dailyRecord}
+          resetCountdown={dailyCountdown}
+          onPlayDaily={handleStartDaily}
+          onClose={() => {
+            soundEngine.playUiClick();
+            setActiveModal(null);
+          }}
         />
       )}
 
@@ -326,6 +585,7 @@ export default function App() {
       {activeModal === 'settings' && (
         <SettingsModal
           settings={settings}
+          detectedQualityTier={detectedQualityTier}
           onChange={handleSettingsChange}
           onClose={() => {
             soundEngine.playUiClick();
@@ -345,7 +605,7 @@ export default function App() {
 
       {activeModal === 'levels' && (
         <LevelsModal
-          onPlayLevelOne={handleStartGame}
+          onPlayLevel={(id) => handleStartGame(id)}
           onClose={() => {
             soundEngine.playUiClick();
             setActiveModal(null);

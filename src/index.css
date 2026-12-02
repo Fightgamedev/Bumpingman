@@ -70,3 +70,38 @@
 .animate-warning-shake {
   animation: warningShake 0.24s ease-in-out infinite;
 }
+
+@keyframes bumpRingPop {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.72);
+  }
+}
+
+.animate-bump-ring {
+  animation: bumpRingPop 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes impactTagPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.6) rotate(-10deg);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(-50%, -14px) scale(1.16) rotate(4deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -44px) scale(0.95) rotate(-2deg);
+  }
+}
+
+.animate-impact-tag {
+  animation: impactTagPop 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
