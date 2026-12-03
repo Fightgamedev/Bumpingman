@@ -16,12 +16,15 @@ import {
   PairCollisionEvent,
 } from './npcPhysics';
 import { updateNpcAnimation } from './npcAnimation';
+import { DensitySnapshot, NPCDensityController } from './npcDensity';
 import {
   EnemyProjectile,
   NPCPhysicsConfig,
   NpcStageRuleFlags,
   RunnerNpc,
 } from './npcTypes';
+
+export type { DensitySnapshot, CrowdDensityTier } from './npcDensity';
 
 export type {
   RunnerNpc,
@@ -42,24 +45,25 @@ interface DroppedProp {
 }
 
 const POOL_RECIPE: [NpcArchetype, number][] = [
-  ['salaryman', 4],
-  ['headphone_guy', 3],
-  ['tourist', 3],
-  ['sleeping_salaryman', 2],
-  ['sumo', 2],
-  ['ramen_customer', 3],
-  ['ninja', 4],
-  ['chikan_otoko', 3],
-  ['schoolgirl', 3],
-  ['elderly_woman', 2],
-  ['station_staff', 3],
-  ['security_guard', 2],
-  ['delivery_worker', 2],
+  ['salaryman', 7],
+  ['headphone_guy', 5],
+  ['tourist', 5],
+  ['sleeping_salaryman', 3],
+  ['sumo', 3],
+  ['ramen_customer', 4],
+  ['ninja', 6],
+  ['chikan_otoko', 4],
+  ['schoolgirl', 5],
+  ['elderly_woman', 3],
+  ['station_staff', 5],
+  ['security_guard', 3],
+  ['delivery_worker', 3],
 ];
 
 export class NpcManager {
   private scene: THREE.Scene;
   private pool: RunnerNpc[] = [];
+  public readonly densityController = new NPCDensityController();
   private projectiles: EnemyProjectile[] = [];
   private droppedProps: DroppedProp[] = [];
   private shockwaveRing: THREE.Mesh;
@@ -289,6 +293,14 @@ export class NpcManager {
     this.groundYFn = fn;
   }
 
+  public setMaxActiveCap(cap: number): void {
+    this.densityController.setQualityTierCap(cap);
+  }
+
+  public getDensitySnapshot(): DensitySnapshot {
+    return this.densityController.getSnapshot();
+  }
+
   public setLevelRules(
     onlyStaffFoul: boolean,
     totalDistance: number,
@@ -372,6 +384,7 @@ export class NpcManager {
 
   public resetForNewRun(obstacles: RunnerObstacle[], totalDistance = 520): void {
     this.totalDistance = totalDistance;
+    this.densityController.reset();
     this.clearDroppedProps();
     this.clearProjectiles();
     this.chainImpactCounts.clear();
@@ -384,7 +397,7 @@ export class NpcManager {
 
     this.nextSpawnZ = -28;
     while (this.nextSpawnZ > -84) {
-      this.spawnWaveAt(this.nextSpawnZ, 'entrance', 0, obstacles);
+      this.spawnWaveAt(this.nextSpawnZ, 'entrance', 0, obstacles, 0, 1);
       this.nextSpawnZ -= 10;
     }
   }
@@ -487,8 +500,39 @@ export class NpcManager {
     if (npc.model.indicatorRing) npc.model.indicatorRing.visible = false;
   }
 
-  private pickZoneArchetype(zoneId: StationZoneId): NpcArchetype {
+  private pickZoneArchetype(zoneId: StationZoneId, hazardBias = 0): NpcArchetype {
     const r = Math.random();
+
+    // High-combo risk escalation: inject stage-relevant hazards/challengers proportionally
+    if (hazardBias > 0 && Math.random() < hazardBias) {
+      const hr = Math.random();
+      if (this.ruleFlags.chikanInstantLose) {
+        if (hr < 0.44) return 'chikan_otoko';
+        if (hr < 0.72) return 'delivery_worker';
+        return 'station_staff';
+      }
+      if (this.ruleFlags.isSamuraiStage) {
+        if (hr < 0.38) return 'ninja';
+        if (hr < 0.68) return 'security_guard';
+        if (hr < 0.86) return 'station_staff';
+        return 'delivery_worker';
+      }
+      if (this.ruleFlags.isGaijinStage) {
+        if (hr < 0.35) return 'sumo';
+        if (hr < 0.68) return 'security_guard';
+        return 'delivery_worker';
+      }
+      if (this.ruleFlags.onlyStaffFoul) {
+        if (hr < 0.5) return 'station_staff';
+        if (hr < 0.82) return 'security_guard';
+        return 'delivery_worker';
+      }
+      if (hr < 0.34) return 'station_staff';
+      if (hr < 0.58) return 'security_guard';
+      if (hr < 0.74) return 'delivery_worker';
+      if (hr < 0.9) return 'schoolgirl';
+      return 'elderly_woman';
+    }
 
     if (this.ruleFlags.chikanInstantLose) {
       if (zoneId === 'entrance' || zoneId === 'ticket_gates') {
@@ -655,19 +699,35 @@ export class NpcManager {
     return 'security_guard';
   }
 
+  private countActiveNpcs(): number {
+    let count = 0;
+    for (const n of this.pool) {
+      if (n.active) count++;
+    }
+    return count;
+  }
+
   private spawnWaveAt(
     z: number,
     zoneId: StationZoneId,
     progressRatio: number,
-    obstacles: RunnerObstacle[]
+    obstacles: RunnerObstacle[],
+    hazardBias = 0,
+    forcedCount?: number,
+    targetActiveCap = 36
   ): void {
     if (z < -(this.totalDistance - 12)) return;
 
-    const countInWave = progressRatio > 0.5 ? 2 : Math.random() < 0.55 ? 2 : 1;
+    let activeCount = this.countActiveNpcs();
+    if (activeCount >= targetActiveCap) return;
+
+    const countInWave =
+      forcedCount ?? this.densityController.pickWaveSize(progressRatio);
     const usedLanes = new Set<number>();
 
     for (let w = 0; w < countInWave; w++) {
-      const targetArchetype = this.pickZoneArchetype(zoneId);
+      if (activeCount >= targetActiveCap) return;
+      const targetArchetype = this.pickZoneArchetype(zoneId, hazardBias);
       let candidate = this.pool.find(
         (n) => !n.active && n.archetype === targetArchetype
       );
@@ -739,6 +799,7 @@ export class NpcManager {
       candidate.model.root.position.copy(candidate.pos);
       candidate.model.root.rotation.y = candidate.yaw;
       candidate.model.root.visible = true;
+      activeCount += 1;
     }
   }
 
@@ -1070,14 +1131,32 @@ export class NpcManager {
     isPlaying: boolean,
     onSecuritySpot: () => void,
     onPairCollision?: (event: PairCollisionEvent) => void,
-    onProjectileFired?: (kind: 'shuriken' | 'bullet', npc: RunnerNpc) => void
-  ): { chaserActive: boolean } {
-    // 1. Spawn new waves ahead of player continuously
+    onProjectileFired?: (kind: 'shuriken' | 'bullet', npc: RunnerNpc) => void,
+    comboMultiplier = 1,
+    combo = 0
+  ): { chaserActive: boolean; density: DensitySnapshot } {
+    const density = this.densityController.update(
+      delta,
+      comboMultiplier,
+      combo,
+      progressRatio,
+      isPlaying
+    );
+
+    // 1. Spawn new waves ahead of player continuously using combo-scaled density
     if (isPlaying) {
       const spawnHorizon = playerPos.z - 86;
-      const spacing = THREE.MathUtils.lerp(10.2, 6.8, progressRatio);
+      const spacing = density.waveSpacing;
       while (this.nextSpawnZ > spawnHorizon && this.nextSpawnZ > -(this.totalDistance - 10)) {
-        this.spawnWaveAt(this.nextSpawnZ, zoneId, progressRatio, obstacles);
+        this.spawnWaveAt(
+          this.nextSpawnZ,
+          zoneId,
+          progressRatio,
+          obstacles,
+          density.hazardBias,
+          undefined,
+          density.targetActiveNpcs
+        );
         this.nextSpawnZ -= spacing;
       }
     }
@@ -1162,7 +1241,7 @@ export class NpcManager {
         npc.speechCooldown = Math.max(0, npc.speechCooldown - delta);
       }
 
-      if (npc.pos.z > playerPos.z + 13) {
+      if (npc.pos.z > playerPos.z + (density.surgeRatio > 0.45 ? 9.5 : 13)) {
         this.deactivate(npc);
         continue;
       }
@@ -1244,7 +1323,7 @@ export class NpcManager {
       );
     }
 
-    return { chaserActive };
+    return { chaserActive, density };
   }
 
   public dispose(): void {

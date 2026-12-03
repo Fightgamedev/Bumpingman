@@ -1,13 +1,23 @@
 import React from 'react';
-import { AlertTriangle, Heart, Pause, Shield, TrainFront, Wine, Zap } from 'lucide-react';
-import { FloatingPopup, HudSnapshot } from '../types/game';
-import { ArcadeLogo } from './ArcadeLogo';
+import { AlertTriangle, Heart, Pause, Radio, Shield, Wine } from 'lucide-react';
+import {
+  FloatingPopup,
+  HudSnapshot,
+  RADIO_STATIONS,
+  RadioStationId,
+} from '../types/game';
 
 interface GameplayHudProps {
   hud: HudSnapshot;
   popups: FloatingPopup[];
   onPause: () => void;
+  onCycleRadio?: () => void;
   onSkipIntro?: () => void;
+}
+
+interface PriorityAlert {
+  text: string;
+  tone: 'critical' | 'warn' | 'toxic' | 'sprint' | 'milestone';
 }
 
 function formatClock(seconds: number): string {
@@ -17,15 +27,303 @@ function formatClock(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
+function selectPriorityAlert(hud: HudSnapshot): PriorityAlert | null {
+  if (hud.isGoalFinale) {
+    return {
+      text: hud.comboBanner || `GOAL!! CATCHING ${hud.trainLabel}!`,
+      tone: 'milestone',
+    };
+  }
+  if (hud.trainCrossingAlert) {
+    return {
+      text: 'TRAIN CROSSING AHEAD — TIME IT OR JUMP',
+      tone: 'critical',
+    };
+  }
+  if (hud.nearTrackEdge) {
+    return {
+      text:
+        hud.nearTrackEdgeSide === 'left'
+          ? 'LEFT TRACK EDGE — STEER RIGHT →'
+          : '← RIGHT TRACK EDGE — STEER LEFT',
+      tone: 'critical',
+    };
+  }
+  if (hud.isVomiting) {
+    return {
+      text: `BERO BERO! VOMITING (${(hud.vomitCooldownRemaining ?? 0).toFixed(1)}s)`,
+      tone: 'toxic',
+    };
+  }
+  if (hud.isDrunkSpinning) {
+    return {
+      text: 'DIZZY SPIN — COUNTER-STEER',
+      tone: 'warn',
+    };
+  }
+  if (hud.warningMessage) {
+    return {
+      text: hud.warningMessage,
+      tone: 'critical',
+    };
+  }
+  if (hud.chaserActive) {
+    return {
+      text: 'SECURITY CHASING — SWITCH LANES',
+      tone: 'critical',
+    };
+  }
+  if (hud.isFinalSprint) {
+    return {
+      text: `FINAL SPRINT — ${hud.trainLabel}`,
+      tone: 'sprint',
+    };
+  }
+  if (hud.comboBanner) {
+    return {
+      text: hud.comboBanner,
+      tone: 'milestone',
+    };
+  }
+  return null;
+}
+
+function getContextBarState(hud: HudSnapshot): {
+  label: string;
+  labelTone: string;
+  fillClass: string;
+  subBarRatio: number | null;
+  subBarClass: string;
+} {
+  if (hud.isDrunkStage && hud.isVomiting) {
+    return {
+      label: `BERO VOMIT · ${(hud.vomitCooldownRemaining ?? 0).toFixed(1)}s`,
+      labelTone: 'text-lime-300',
+      fillClass: 'from-lime-400 to-emerald-400',
+      subBarRatio: Math.min(1, (hud.vomitCooldownRemaining ?? 0) / 3),
+      subBarClass: 'bg-lime-300',
+    };
+  }
+  if (hud.isDrunkStage && typeof hud.sakeMeter === 'number' && hud.sakeMeter < 35) {
+    return {
+      label: `LOW SAKE ${hud.sakeMeter}% · DRINK`,
+      labelTone: 'text-red-300',
+      fillClass: 'from-red-500 to-orange-400',
+      subBarRatio: hud.sakeMeter / 100,
+      subBarClass: 'bg-red-400',
+    };
+  }
+  if (hud.isGaijinStage && (hud.gaijinWeedRatio ?? 0) > 0.01) {
+    return {
+      label: 'HERB HAZE · SLOW-MO',
+      labelTone: 'text-emerald-300',
+      fillClass: 'from-emerald-400 to-lime-300',
+      subBarRatio: hud.gaijinWeedRatio ?? 0,
+      subBarClass: 'bg-emerald-300',
+    };
+  }
+  if (hud.isGaijinStage && (hud.gaijinRageRatio ?? 0) > 0.01) {
+    return {
+      label: 'RAGE SPEED BOOST',
+      labelTone: 'text-amber-300',
+      fillClass: 'from-orange-500 to-yellow-300',
+      subBarRatio: hud.gaijinRageRatio ?? 0,
+      subBarClass: 'bg-amber-300',
+    };
+  }
+  if (hud.feverActive) {
+    return {
+      label: 'FEVER RUSH',
+      labelTone: 'text-fuchsia-300',
+      fillClass: 'from-fuchsia-400 via-pink-400 to-yellow-300',
+      subBarRatio: hud.feverTimerRatio,
+      subBarClass: 'bg-fuchsia-300',
+    };
+  }
+  if ((hud.crowdDensityRatio ?? 0) >= 0.45 && hud.crowdDensityTier) {
+    return {
+      label: `${hud.crowdDensityTier} · ${(hud.crowdDensityMultiplier ?? 1).toFixed(1)}x`,
+      labelTone:
+        hud.crowdDensityTier === 'RUSH SURGE' ? 'text-rose-300' : 'text-orange-300',
+      fillClass:
+        hud.crowdDensityTier === 'RUSH SURGE'
+          ? 'from-rose-500 via-orange-400 to-yellow-300'
+          : 'from-orange-500 via-amber-400 to-yellow-300',
+      subBarRatio: hud.isDrunkStage && typeof hud.sakeMeter === 'number' ? hud.sakeMeter / 100 : null,
+      subBarClass: 'bg-amber-300',
+    };
+  }
+  if (hud.shieldActive) {
+    return {
+      label: 'SHIELD READY',
+      labelTone: 'text-cyan-300',
+      fillClass: 'from-cyan-400 to-sky-300',
+      subBarRatio: hud.isDrunkStage && typeof hud.sakeMeter === 'number' ? hud.sakeMeter / 100 : null,
+      subBarClass: 'bg-amber-300',
+    };
+  }
+  if (hud.isDailyChallenge && hud.dailyConstraintLabel) {
+    return {
+      label: `DAILY · ${hud.dailyConstraintLabel}`,
+      labelTone: hud.dailyObjectiveMet ? 'text-emerald-300' : 'text-amber-200',
+      fillClass: 'from-amber-400 via-yellow-300 to-emerald-400',
+      subBarRatio: null,
+      subBarClass: 'bg-amber-300',
+    };
+  }
+
+  return {
+    label: hud.shortPlatformLabel,
+    labelTone: 'text-slate-100',
+    fillClass: hud.isKawaiiTheme
+      ? 'from-pink-400 via-fuchsia-400 to-amber-300'
+      : hud.isSamuraiStage
+        ? 'from-red-500 via-amber-400 to-yellow-300'
+        : hud.isDrunkStage
+          ? 'from-amber-500 via-orange-400 to-yellow-300'
+          : hud.isGaijinStage
+            ? 'from-red-600 via-amber-400 to-yellow-300'
+            : 'from-emerald-400 via-sky-400 to-amber-300',
+    subBarRatio: hud.isDrunkStage && typeof hud.sakeMeter === 'number' ? hud.sakeMeter / 100 : null,
+    subBarClass: 'bg-amber-300',
+  };
+}
+
+const ContextProgressBar: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
+  const ctx = getContextBarState(hud);
+  const progressPct = Math.min(100, Math.max(0, Math.round(hud.progressRatio * 100)));
+
+  return (
+    <div className="w-full rounded-xl border border-white/12 bg-slate-950/65 px-2.5 py-1.5 backdrop-blur-sm shadow-sm">
+      <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-bold tracking-wide leading-none mb-1">
+        <span className={`truncate uppercase ${ctx.labelTone}`}>{ctx.label}</span>
+
+        <div className="flex items-center gap-2 shrink-0 tabular-nums text-slate-200">
+          {hud.isSamuraiStage && hud.samuraiArmor && (
+            <span className="flex items-center gap-1" aria-label="Samurai Armor">
+              {(
+                [
+                  ['kabuto', 'K'],
+                  ['do', 'D'],
+                  ['sode', 'S'],
+                  ['suneate', 'G'],
+                ] as const
+              ).map(([piece, code]) => (
+                <span
+                  key={piece}
+                  className={
+                    hud.samuraiArmor?.[piece]
+                      ? 'text-amber-300 font-extrabold'
+                      : 'text-slate-500 line-through'
+                  }
+                >
+                  {code}
+                </span>
+              ))}
+            </span>
+          )}
+
+          {hud.isGaijinStage && hud.gaijinGear && (
+            <span className="flex items-center gap-1" aria-label="Football Gear">
+              {(
+                [
+                  ['helmet', 'H'],
+                  ['pads', 'P'],
+                  ['jersey', 'J'],
+                  ['cleats', 'C'],
+                ] as const
+              ).map(([piece, code]) => (
+                <span
+                  key={piece}
+                  className={
+                    hud.gaijinGear?.[piece]
+                      ? 'text-amber-300 font-extrabold'
+                      : 'text-slate-500 line-through'
+                  }
+                >
+                  {code}
+                </span>
+              ))}
+            </span>
+          )}
+
+          {hud.isDrunkStage && typeof hud.sakeMeter === 'number' && (
+            <span
+              className={
+                hud.sakeMeter < 30
+                  ? 'text-red-300 font-extrabold'
+                  : (hud.recentSakeCount ?? 0) >= 4
+                    ? 'text-lime-300 font-extrabold'
+                    : 'text-amber-200'
+              }
+            >
+              {(hud.recentSakeCount ?? 0) >= 4
+                ? `SAKE ${hud.sakeMeter}% (4/5)`
+                : `SAKE ${hud.sakeMeter}%`}
+            </span>
+          )}
+
+          {hud.isDailyChallenge && hud.dailyObjectiveProgress && (
+            <span className={hud.dailyObjectiveMet ? 'text-emerald-300' : 'text-amber-200'}>
+              {hud.dailyObjectiveMet ? '✓ ' : ''}
+              {hud.dailyObjectiveProgress}
+            </span>
+          )}
+
+          <span className="text-sky-300">
+            {hud.distanceMeters}/{hud.totalMeters}m
+          </span>
+        </div>
+      </div>
+
+      <div className="relative h-2 sm:h-2.5 w-full overflow-hidden rounded-full bg-slate-900/90">
+        <div
+          className={`h-full bg-gradient-to-r transition-all duration-100 ${ctx.fillClass}`}
+          style={{ width: `${progressPct}%` }}
+        />
+        {ctx.subBarRatio !== null && (
+          <div
+            className={`absolute bottom-0 left-0 h-[2px] transition-all duration-100 ${ctx.subBarClass}`}
+            style={{ width: `${Math.round(Math.min(1, Math.max(0, ctx.subBarRatio)) * 100)}%` }}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const GameplayHud: React.FC<GameplayHudProps> = ({
   hud,
   popups,
   onPause,
+  onCycleRadio,
   onSkipIntro,
 }) => {
   const isLowTime = hud.timeRemaining <= 14;
-  const shakeX = hud.impactShakePx > 0 ? Math.sin(hud.distanceMeters * 9 + hud.bumps * 7) * hud.impactShakePx : 0;
-  const shakeY = hud.impactShakePx > 0 ? Math.cos(hud.distanceMeters * 11 + hud.bumps * 5) * hud.impactShakePx * 0.7 : 0;
+  const shakeX =
+    hud.impactShakePx > 0
+      ? Math.sin(hud.distanceMeters * 9 + hud.bumps * 7) * hud.impactShakePx
+      : 0;
+  const shakeY =
+    hud.impactShakePx > 0
+      ? Math.cos(hud.distanceMeters * 11 + hud.bumps * 5) * hud.impactShakePx * 0.7
+      : 0;
+
+  const priorityAlert = selectPriorityAlert(hud);
+  const showCompactDanger =
+    !hud.isGaijinStage && (hud.dangerLevel > 0.35 || hud.chaserActive);
+
+  // Restrain world-space overlays so center sightline stays open during high-density bursts
+  const visiblePopups = popups.slice(-3);
+  const suppressAmbientBubbles =
+    (hud.crowdDensityRatio ?? 0) >= 0.45 || priorityAlert?.tone === 'critical';
+  const candidateBubbles = suppressAmbientBubbles
+    ? hud.speechBubbles.filter((b) => b.isDangerous || b.isBump)
+    : hud.speechBubbles;
+  const prioritizedBubble =
+    candidateBubbles.find((b) => b.isDangerous) ??
+    candidateBubbles.find((b) => b.isBump) ??
+    candidateBubbles[0];
 
   return (
     <div
@@ -36,577 +334,272 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
       }
       className="pointer-events-none fixed inset-0 z-30 overflow-hidden transition-transform duration-75"
     >
-      {/* Screen-edge impact vignettes (crimson crash / golden bump & fever flash / Rage & Herb Haze) */}
+      {/* Edge-weighted impact & status vignettes */}
       {(hud.gaijinWeedRatio ?? 0) > 0.01 && (
         <div
           style={{
-            opacity: Math.min(0.68, 0.25 + (hud.gaijinWeedRatio ?? 0) * 0.43),
-            background:
-              'radial-gradient(circle at center, rgba(16,185,129,0.04) 45%, rgba(16,185,129,0.34) 100%)',
+            opacity: Math.min(0.55, 0.2 + (hud.gaijinWeedRatio ?? 0) * 0.35),
           }}
-          className="pointer-events-none fixed inset-0 border-[8px] sm:border-[14px] border-emerald-400/75 shadow-[inset_0_0_80px_rgba(34,197,94,0.45)]"
+          className="pointer-events-none fixed inset-0 border-[8px] sm:border-[12px] border-emerald-400/70 shadow-[inset_0_0_64px_rgba(34,197,94,0.38)]"
         />
       )}
       {(hud.gaijinRageRatio ?? 0) > 0.01 && (
         <div
           style={{
-            opacity: Math.min(0.6, 0.2 + (hud.gaijinRageRatio ?? 0) * 0.4),
+            opacity: Math.min(0.52, 0.18 + (hud.gaijinRageRatio ?? 0) * 0.34),
           }}
-          className="pointer-events-none fixed inset-0 border-[6px] sm:border-[12px] border-amber-400/75 shadow-[inset_0_0_72px_rgba(245,158,11,0.45)]"
+          className="pointer-events-none fixed inset-0 border-[6px] sm:border-[10px] border-amber-400/70 shadow-[inset_0_0_56px_rgba(245,158,11,0.38)]"
         />
       )}
       {hud.crashFlashRatio > 0.02 && (
         <div
-          style={{ opacity: hud.crashFlashRatio * 0.78 }}
-          className="pointer-events-none fixed inset-0 border-[10px] sm:border-[16px] border-red-500/80 shadow-[inset_0_0_80px_rgba(239,68,68,0.65)]"
+          style={{ opacity: hud.crashFlashRatio * 0.72 }}
+          className="pointer-events-none fixed inset-0 border-[10px] sm:border-[14px] border-red-500/80 shadow-[inset_0_0_72px_rgba(239,68,68,0.6)]"
         />
       )}
       {(hud.bumpFlashRatio > 0.02 || hud.feverActive) && (
         <div
           style={{
-            opacity: hud.feverActive ? 0.55 : hud.bumpFlashRatio * 0.55,
+            opacity: hud.feverActive ? 0.45 : hud.bumpFlashRatio * 0.45,
           }}
-          className={`pointer-events-none fixed inset-0 border-[6px] sm:border-[10px] ${
+          className={`pointer-events-none fixed inset-0 border-[5px] sm:border-[8px] ${
             hud.feverActive
-              ? 'border-fuchsia-400/75 shadow-[inset_0_0_64px_rgba(244,114,182,0.45)]'
-              : 'border-amber-300/70 shadow-[inset_0_0_50px_rgba(250,204,21,0.35)]'
+              ? 'border-fuchsia-400/70 shadow-[inset_0_0_52px_rgba(244,114,182,0.35)]'
+              : 'border-amber-300/65 shadow-[inset_0_0_40px_rgba(250,204,21,0.28)]'
           }`}
         />
       )}
       {(hud.samuraiSlashFlashRatio ?? 0) > 0.01 && (
         <div
           style={{
-            opacity: Math.min(0.88, (hud.samuraiSlashFlashRatio ?? 0) * 0.85),
+            opacity: Math.min(0.68, (hud.samuraiSlashFlashRatio ?? 0) * 0.68),
           }}
-          className="pointer-events-none fixed inset-0 overflow-hidden bg-gradient-to-br from-white/75 via-sky-100/45 to-cyan-300/30 border-[6px] sm:border-[12px] border-cyan-100/90 shadow-[inset_0_0_90px_rgba(224,242,254,0.85)]"
+          className="pointer-events-none fixed inset-0 overflow-hidden bg-gradient-to-br from-white/60 via-sky-100/35 to-cyan-300/25 border-[6px] sm:border-[10px] border-cyan-100/90 shadow-[inset_0_0_84px_rgba(224,242,254,0.8)]"
         >
           <div
             style={{
-              transform: `rotate(-20deg) scaleY(${0.65 + (hud.samuraiSlashFlashRatio ?? 0) * 0.65})`,
+              transform: `rotate(-20deg) scaleY(${0.65 + (hud.samuraiSlashFlashRatio ?? 0) * 0.6})`,
             }}
-            className="absolute -left-1/4 top-1/2 h-4 sm:h-7 w-[150%] -translate-y-1/2 bg-gradient-to-r from-transparent via-white to-transparent shadow-[0_0_32px_rgba(125,211,252,0.95)]"
+            className="absolute -left-1/4 top-1/2 h-3.5 sm:h-6 w-[150%] -translate-y-1/2 bg-gradient-to-r from-transparent via-white to-transparent shadow-[0_0_28px_rgba(125,211,252,0.9)]"
           />
         </div>
       )}
 
-      {/* Top Bar: Left Score/Combo, Center Train Progress, Right Countdown/Pause */}
-      <div className="flex items-start justify-between gap-2 px-3 pt-2.5 sm:px-6 sm:pt-4">
-        {/* Top-Left: Score, Combo, Multiplier, Fouls */}
-        <div className="flex flex-col items-start gap-0.5 min-w-0">
-          <div className="hidden sm:block">
-            <ArcadeLogo compact />
-          </div>
-
-          <div className="flex flex-col items-start leading-tight">
-            <div className="font-arcade text-2xl sm:text-4xl text-yellow-300 arcade-stroke tabular-nums">
-              SCORE: {hud.score.toLocaleString()}
+      {/* Minimal Top HUD Band */}
+      <div className="px-3 pt-2 sm:px-5 sm:pt-3">
+        <div className="flex items-start justify-between gap-2 sm:gap-4">
+          {/* Top-Left: Score, Combo/Multiplier + Decay Bar, Lives */}
+          <div className="flex flex-col items-start min-w-0">
+            <div className="font-arcade text-2xl sm:text-3xl leading-none text-yellow-300 arcade-stroke tabular-nums">
+              {hud.score.toLocaleString()}
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-3">
-              <div
-                className={`font-arcade text-xl sm:text-3xl arcade-stroke tabular-nums ${
+            <div className="mt-0.5 flex items-center gap-2">
+              <span
+                className={`font-arcade text-base sm:text-xl leading-none arcade-stroke-sm tabular-nums whitespace-nowrap ${
                   hud.combo >= 5
-                    ? 'text-yellow-300 scale-105'
+                    ? 'text-yellow-300'
                     : hud.combo > 1
-                      ? 'text-fuchsia-400'
+                      ? 'text-fuchsia-300'
                       : 'text-slate-200'
                 }`}
               >
-                {hud.combo > 0 ? `${hud.combo} HIT · x${hud.multiplier}` : 'COMBO: x1'}
-              </div>
+                {hud.combo > 0 ? `${hud.combo} HIT · x${hud.multiplier}` : 'x1'}
+              </span>
+
               {hud.isGaijinStage ? (
-                <div className="flex items-center gap-1 rounded border border-red-400/70 bg-red-950/90 px-2 py-0.5 text-[10px] sm:text-xs font-black uppercase tracking-wider text-amber-300 shadow">
-                  <Shield className="h-3.5 w-3.5 fill-amber-400 text-amber-200 shrink-0" />
-                  <span>UNSTOPPABLE · TRAINS ONLY</span>
-                </div>
+                <span className="flex items-center gap-1 text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-amber-300 arcade-stroke-sm whitespace-nowrap">
+                  <Shield className="h-3.5 w-3.5 fill-amber-400 text-amber-100 shrink-0" />
+                  <span>TRAINS ONLY</span>
+                </span>
               ) : (
-                <div
-                  className="flex items-center gap-1"
-                  aria-label={`Lives: ${hud.lives}`}
-                >
-                  {Array.from({ length: Math.max(hud.maxLives === 1 ? 1 : 3, hud.lives) }).map((_, i) => {
-                    const filled = i < hud.lives;
-                    return (
-                      <Heart
-                        key={i}
-                        className={`h-4 w-4 sm:h-5 sm:w-5 drop-shadow-[0_2px_0_#0f172a] ${
-                          filled
-                            ? 'fill-rose-500 text-rose-200'
-                            : 'fill-slate-900/70 text-slate-500'
-                        }`}
-                      />
-                    );
-                  })}
+                <div className="flex items-center gap-0.5" aria-label={`Lives: ${hud.lives}`}>
+                  {Array.from({ length: Math.max(hud.maxLives === 1 ? 1 : 3, hud.lives) }).map(
+                    (_, i) => {
+                      const filled = i < hud.lives;
+                      return (
+                        <Heart
+                          key={i}
+                          className={`h-3.5 w-3.5 sm:h-4 sm:w-4 drop-shadow-[0_1px_0_#0f172a] ${
+                            filled
+                              ? 'fill-rose-500 text-rose-200'
+                              : 'fill-slate-900/70 text-slate-500'
+                          }`}
+                        />
+                      );
+                    }
+                  )}
                 </div>
               )}
             </div>
 
-            {hud.comboName && hud.combo > 0 && (
-              <div className="font-hud text-[11px] sm:text-xs font-black uppercase tracking-wider text-amber-300 arcade-stroke-sm">
-                {hud.comboName}
-              </div>
-            )}
-
             {hud.combo > 0 && (
-              <div className="mt-0.5 h-2 w-32 sm:w-40 overflow-hidden rounded-full bg-slate-950/85 border border-slate-800">
+              <div className="mt-1 h-1 w-24 sm:w-32 overflow-hidden rounded-full bg-slate-950/80">
                 <div
-                  className="h-full bg-gradient-to-r from-fuchsia-500 to-yellow-300 transition-all duration-75"
+                  className="h-full bg-gradient-to-r from-fuchsia-400 to-yellow-300 transition-all duration-75"
                   style={{ width: `${Math.round(hud.comboTimerRatio * 100)}%` }}
                 />
               </div>
             )}
 
-            {(hud.activePerkLabel || hud.shieldActive) && (
-              <div className="mt-1 flex items-center gap-1.5 rounded-md border border-slate-950 bg-slate-900/90 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-cyan-300 shadow">
-                {hud.shieldActive ? (
-                  <Shield className="h-3.5 w-3.5 fill-cyan-400 text-cyan-200" />
-                ) : (
-                  <Zap className="h-3.5 w-3.5 fill-amber-300 text-amber-300" />
-                )}
-                <span>{hud.activePerkLabel}</span>
-              </div>
-            )}
-          </div>
-        </div>
+            {onCycleRadio && (() => {
+              const stationId: RadioStationId = hud.radioStation ?? 'city-pop';
+              const station =
+                RADIO_STATIONS.find((s) => s.id === stationId) ?? RADIO_STATIONS[1];
+              const isOnAir = Boolean(hud.radioOnAir);
+              const toneClass =
+                station.id === 'lofi-station'
+                  ? 'border-emerald-400/50 text-emerald-100 hover:border-emerald-300'
+                  : station.id === 'city-pop'
+                    ? 'border-fuchsia-400/50 text-fuchsia-100 hover:border-fuchsia-300'
+                    : 'border-amber-400/55 text-amber-100 hover:border-amber-300';
+              const eqBarClass =
+                station.id === 'lofi-station'
+                  ? 'bg-emerald-400'
+                  : station.id === 'city-pop'
+                    ? 'bg-fuchsia-400'
+                    : 'bg-amber-400';
 
-        {/* Top-Center: 08:45 Shinkansen Distance Progress Bar + Station Zone */}
-        <div className="hidden sm:flex flex-col items-center w-64 md:w-80 pt-1">
-          <div className="flex w-full items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-white arcade-stroke-sm mb-1">
-            <span className="truncate">{hud.currentZoneName}</span>
-            <span className="tabular-nums text-sky-300">
-              {hud.distanceMeters}m / {hud.totalMeters}m
-            </span>
-          </div>
-          <div className="relative h-3.5 w-full overflow-hidden rounded-full border-2 border-slate-950 bg-slate-900/90 shadow">
-              <div
-                className={`h-full transition-all duration-100 ${
-                  hud.isKawaiiTheme
-                    ? 'bg-gradient-to-r from-pink-400 via-fuchsia-400 to-amber-300'
-                    : hud.isSamuraiStage
-                      ? 'bg-gradient-to-r from-red-500 via-amber-400 to-yellow-300'
-                      : hud.isDrunkStage
-                        ? 'bg-gradient-to-r from-amber-500 via-orange-400 to-yellow-300'
-                        : hud.isGaijinStage
-                          ? 'bg-gradient-to-r from-red-600 via-amber-400 to-yellow-300'
-                          : 'bg-gradient-to-r from-emerald-400 via-sky-400 to-amber-300'
-                }`}
-                style={{ width: `${Math.round(hud.progressRatio * 100)}%` }}
-              />
-          </div>
-          <div className="mt-1 flex items-center gap-1.5 text-[11px] font-bold text-slate-200 arcade-stroke-sm">
-            <TrainFront className="h-3.5 w-3.5 text-sky-300" />
-            <span>
-              {hud.trainLabel} · {hud.platformLabel} · {hud.currentZoneJapanese}
-            </span>
-          </div>
-          {hud.isSamuraiStage && hud.samuraiArmor && (
-            <div className="mt-1.5 grid w-full grid-cols-4 gap-1 rounded-lg border border-amber-400/55 bg-slate-950/90 p-1 shadow">
-              {(
-                [
-                  ['kabuto', 'KABUTO'],
-                  ['do', 'CUIRASS'],
-                  ['sode', 'SODE'],
-                  ['suneate', 'SHINS'],
-                ] as const
-              ).map(([piece, label]) => {
-                const intact = hud.samuraiArmor?.[piece] ?? false;
-                return (
-                  <div
-                    key={piece}
-                    className={`rounded px-1 py-0.5 text-center text-[9px] font-black uppercase tracking-wider ${
-                      intact
-                        ? 'bg-red-600/30 text-amber-200 border border-amber-400/65'
-                        : 'bg-slate-900/80 text-slate-500 line-through border border-slate-800'
+              return (
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCycleRadio();
+                  }}
+                  title={`Radio: ${station.name} (${station.subtitle}) — Tap or press R to switch station`}
+                  aria-label={`Radio Station ${station.frequency} ${station.name}. ${isOnAir ? 'On Air' : 'Off Air'}. Tap to switch station.`}
+                  className={`pointer-events-auto mt-1.5 inline-flex max-w-full cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border bg-slate-950/80 px-2 py-1 backdrop-blur-sm shadow-sm transition-all active:scale-95 ${toneClass}`}
+                >
+                  <span
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest ${
+                      isOnAir
+                        ? 'border border-red-500/50 bg-red-950/85 text-red-300'
+                        : 'border border-slate-600/50 bg-slate-900 text-slate-400'
                     }`}
                   >
-                    {label}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          {hud.isGaijinStage && hud.gaijinGear && (
-            <div className="mt-1.5 flex w-full flex-col gap-1">
-              <div className="grid grid-cols-4 gap-1 rounded-lg border border-red-500/50 bg-slate-950/90 p-1 shadow">
-                {(['helmet', 'pads', 'jersey', 'cleats'] as const).map((piece) => {
-                  const intact = hud.gaijinGear?.[piece] ?? false;
-                  return (
-                    <div
-                      key={piece}
-                      className={`rounded px-1 py-0.5 text-center text-[9px] font-black uppercase tracking-wider ${
-                        intact
-                          ? 'bg-amber-400/20 text-amber-200 border border-amber-400/60'
-                          : 'bg-slate-900/80 text-slate-500 line-through border border-slate-800'
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        isOnAir
+                          ? 'bg-red-500 animate-pulse shadow-[0_0_6px_rgba(239,68,68,0.95)]'
+                          : 'bg-slate-500'
                       }`}
-                    >
-                      {piece}
-                    </div>
-                  );
-                })}
-              </div>
-              {((hud.gaijinRageRatio ?? 0) > 0.01 || (hud.gaijinWeedRatio ?? 0) > 0.01) && (
-                <div className="flex items-center gap-1.5">
-                  {(hud.gaijinRageRatio ?? 0) > 0.01 && (
-                    <div className="flex flex-1 items-center gap-1.5 rounded border border-amber-400/60 bg-slate-950/90 px-2 py-0.5">
-                      <span className="text-[9px] font-black uppercase text-amber-300">RAGE</span>
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
-                        <div
-                          className="h-full bg-gradient-to-r from-orange-500 to-yellow-300"
-                          style={{ width: `${Math.round((hud.gaijinRageRatio ?? 0) * 100)}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                  {(hud.gaijinWeedRatio ?? 0) > 0.01 && (
-                    <div className="flex flex-1 items-center gap-1.5 rounded border border-emerald-400/60 bg-slate-950/90 px-2 py-0.5">
-                      <span className="text-[9px] font-black uppercase text-emerald-300">
-                        SLOW-MO+JUMP
-                      </span>
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
-                        <div
-                          className="h-full bg-gradient-to-r from-emerald-500 to-lime-300"
-                          style={{ width: `${Math.round((hud.gaijinWeedRatio ?? 0) * 100)}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          {hud.isDrunkStage && typeof hud.sakeMeter === 'number' && (
-            <div className="mt-1.5 flex w-full items-center gap-2 rounded-lg border border-amber-400/55 bg-slate-950/90 px-2.5 py-1 shadow">
-              <Wine
-                className={`h-3.5 w-3.5 shrink-0 ${
-                  hud.isVomiting
-                    ? 'text-lime-400 animate-bounce'
-                    : hud.sakeMeter < 30
-                      ? 'text-red-400 animate-pulse'
-                      : (hud.recentSakeCount ?? 0) >= 4
-                        ? 'text-lime-300 animate-pulse'
-                        : 'text-amber-300'
-                }`}
-              />
-              <span
-                className={`text-[10px] font-black uppercase tracking-wider shrink-0 ${
-                  hud.isVomiting || (hud.recentSakeCount ?? 0) >= 4
-                    ? 'text-lime-300'
-                    : 'text-amber-200'
-                }`}
-              >
-                {hud.isVomiting
-                  ? 'BERO!'
-                  : hud.sakeMeter < 30
-                    ? 'DRINK!'
-                    : (hud.recentSakeCount ?? 0) >= 4
-                      ? '4/5!'
-                      : hud.drunkLevelLabel || 'SAKE'}
-              </span>
-              <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-800 border border-slate-950">
-                <div
-                  className={`h-full transition-all duration-100 ${
-                    hud.isVomiting
-                      ? 'bg-gradient-to-r from-lime-500 to-emerald-400 animate-pulse'
-                      : hud.sakeMeter < 30
-                        ? 'bg-gradient-to-r from-red-600 to-orange-400 animate-pulse'
-                        : (hud.recentSakeCount ?? 0) >= 4
-                          ? 'bg-gradient-to-r from-amber-400 to-lime-400'
-                          : 'bg-gradient-to-r from-amber-500 via-yellow-300 to-emerald-400'
-                  }`}
-                  style={{ width: `${hud.sakeMeter}%` }}
-                />
-              </div>
-              <span
-                className={`font-arcade text-sm leading-none tabular-nums ${
-                  hud.isVomiting
-                    ? 'text-lime-400'
-                    : hud.sakeMeter < 30
-                      ? 'text-red-400'
-                      : 'text-yellow-300'
-                }`}
-              >
-                {hud.sakeMeter}%
-              </span>
-            </div>
-          )}
-          {hud.isDailyChallenge && (
-            <div
-              className={`mt-1 flex items-center gap-2 rounded-lg border px-2.5 py-0.5 text-[11px] font-extrabold tracking-wide shadow ${
-                hud.dailyObjectiveMet
-                  ? 'border-emerald-400/70 bg-emerald-950/90 text-emerald-300'
-                  : 'border-amber-400/60 bg-slate-950/85 text-amber-300'
-              }`}
-            >
-              <span>DAILY: {hud.dailyConstraintLabel}</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">
-                {hud.dailyObjectiveMet ? '✓ ' : ''}
-                {hud.dailyObjectiveProgress}
-              </span>
-            </div>
-          )}
-        </div>
+                    />
+                    <span>{isOnAir ? 'ON AIR' : 'MUTED'}</span>
+                  </span>
 
-        {/* Top-Right: Optional FPS + Train Departure Countdown + Pause */}
-        <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 shrink-0">
-          {typeof hud.fps === 'number' && (
-            <div
-              aria-label={`Frames per second: ${hud.fps}`}
-              className="font-hud text-xs sm:text-sm font-extrabold tabular-nums text-emerald-300 arcade-stroke-sm whitespace-nowrap"
-            >
-              {hud.fps} FPS
-            </div>
-          )}
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <svg
-              width="34"
-              height="34"
-              viewBox="0 0 40 40"
-              className="shrink-0 drop-shadow-[0_2px_0_#0f172a]"
-              aria-hidden="true"
-            >
-              <rect x="16" y="2" width="8" height="4" rx="1" fill="#fbbf24" stroke="#0f172a" strokeWidth="1.5" />
-              <circle cx="20" cy="22" r="14" fill="#ffffff" stroke={isLowTime ? '#ef4444' : '#fbbf24'} strokeWidth="3.5" />
-              <circle cx="20" cy="22" r="14" fill="none" stroke="#0f172a" strokeWidth="1.5" />
-              <line x1="20" y1="22" x2="20" y2="13" stroke="#0f172a" strokeWidth="2.5" strokeLinecap="round" />
-              <line x1="20" y1="22" x2="26" y2="25" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" />
-            </svg>
-            <div className="flex flex-col leading-none">
-              <span className="font-hud text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-white arcade-stroke-sm">
-                {hud.departureTimeLabel}
-              </span>
+                  <Radio className="h-3 w-3 shrink-0 opacity-85" />
+
+                  <span className="truncate font-hud text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wide">
+                    {station.frequency} · {station.shortName}
+                  </span>
+
+                  {typeof hud.radioBpm === 'number' && hud.radioBpm > 0 && isOnAir && (
+                    <span className="hidden sm:inline text-[10px] font-bold tabular-nums text-slate-300">
+                      {hud.radioBpm} BPM
+                    </span>
+                  )}
+
+                  {isOnAir && (
+                    <span className="flex items-end gap-[2px] h-2.5 shrink-0" aria-hidden="true">
+                      <span className={`w-[2px] h-1.5 rounded-full animate-pulse ${eqBarClass}`} />
+                      <span className={`w-[2px] h-2.5 rounded-full animate-pulse ${eqBarClass}`} />
+                      <span className={`w-[2px] h-2 rounded-full animate-pulse ${eqBarClass}`} />
+                    </span>
+                  )}
+
+                  <span className="hidden md:inline rounded border border-white/15 bg-white/5 px-1 text-[9px] font-bold text-slate-300">
+                    R
+                  </span>
+                </button>
+              );
+            })()}
+          </div>
+
+          {/* Top-Center (Desktop/Tablet): Single Context-Aware Progress Bar */}
+          <div className="hidden sm:block w-72 md:w-96 shrink-0">
+            <ContextProgressBar hud={hud} />
+          </div>
+
+          {/* Top-Right: Optional FPS, Countdown Clock, Pause & Compact Danger Indicator */}
+          <div className="flex flex-col items-end gap-1 shrink-0">
+            <div className="pointer-events-auto flex items-center gap-2 sm:gap-3">
+              {typeof hud.fps === 'number' && (
+                <span
+                  aria-label={`Frames per second: ${hud.fps}`}
+                  className="font-hud text-xs font-extrabold tabular-nums text-emerald-300 arcade-stroke-sm whitespace-nowrap"
+                >
+                  {hud.fps} FPS
+                </span>
+              )}
+
               <span
-                className={`font-arcade text-2xl sm:text-3xl arcade-stroke tabular-nums ${
+                className={`font-arcade text-2xl sm:text-3xl leading-none arcade-stroke tabular-nums whitespace-nowrap ${
                   isLowTime ? 'text-red-400 animate-pulse' : 'text-yellow-300'
                 }`}
               >
                 {formatClock(hud.timeRemaining)}
               </span>
-            </div>
-          </div>
 
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              onPause();
-            }}
-            aria-label="Pause Game"
-            className="relative z-30 cursor-pointer touch-manipulation flex h-11 w-11 sm:h-13 sm:w-13 items-center justify-center rounded-full border-3 border-white bg-gradient-to-b from-sky-400 to-blue-700 text-white shadow-[0_4px_0_#0f172a] transition-transform hover:scale-105 active:scale-95"
-          >
-            <Pause className="h-5 w-5 sm:h-6 sm:w-6 fill-white" />
-          </button>
-        </div>
-      </div>
-
-      {/* Compact Mobile Progress Bar directly under top bar on small screens */}
-      <div className="sm:hidden px-3 pt-1.5">
-        <div className="flex items-center justify-between text-[10px] font-extrabold uppercase text-white arcade-stroke-sm mb-0.5">
-          <span>{hud.currentZoneName}</span>
-          <span className="tabular-nums text-sky-300">
-            {hud.distanceMeters}m / {hud.totalMeters}m · {hud.shortPlatformLabel}
-          </span>
-        </div>
-        <div className="h-2.5 w-full overflow-hidden rounded-full border border-slate-950 bg-slate-900/90">
-          <div
-            className={`h-full transition-all duration-100 ${
-              hud.isKawaiiTheme
-                ? 'bg-gradient-to-r from-pink-400 via-fuchsia-400 to-amber-300'
-                : hud.isSamuraiStage
-                  ? 'bg-gradient-to-r from-red-500 via-amber-400 to-yellow-300'
-                  : hud.isDrunkStage
-                    ? 'bg-gradient-to-r from-amber-500 via-orange-400 to-yellow-300'
-                    : hud.isGaijinStage
-                      ? 'bg-gradient-to-r from-red-600 via-amber-400 to-yellow-300'
-                      : 'bg-gradient-to-r from-emerald-400 via-sky-400 to-amber-300'
-            }`}
-            style={{ width: `${Math.round(hud.progressRatio * 100)}%` }}
-          />
-        </div>
-        {hud.isSamuraiStage && hud.samuraiArmor && (
-          <div className="mt-1 flex items-center gap-1">
-            {(
-              [
-                ['kabuto', 'KABUTO'],
-                ['do', 'CUIRASS'],
-                ['sode', 'SODE'],
-                ['suneate', 'SHINS'],
-              ] as const
-            ).map(([piece, label]) => {
-              const intact = hud.samuraiArmor?.[piece] ?? false;
-              return (
-                <span
-                  key={piece}
-                  className={`flex-1 rounded px-1 py-0.5 text-center text-[8px] font-black uppercase ${
-                    intact
-                      ? 'bg-red-600/35 text-amber-200 border border-amber-400/65'
-                      : 'bg-slate-900/80 text-slate-500 line-through border border-slate-800'
-                  }`}
-                >
-                  {label}
-                </span>
-              );
-            })}
-          </div>
-        )}
-        {hud.isGaijinStage && hud.gaijinGear && (
-          <div className="mt-1 flex items-center gap-1">
-            {(['helmet', 'pads', 'jersey', 'cleats'] as const).map((piece) => {
-              const intact = hud.gaijinGear?.[piece] ?? false;
-              return (
-                <span
-                  key={piece}
-                  className={`flex-1 rounded px-1 py-0.5 text-center text-[8px] font-black uppercase ${
-                    intact
-                      ? 'bg-amber-400/25 text-amber-200 border border-amber-400/60'
-                      : 'bg-slate-900/80 text-slate-500 line-through border border-slate-800'
-                  }`}
-                >
-                  {piece}
-                </span>
-              );
-            })}
-            {(hud.gaijinRageRatio ?? 0) > 0.01 && (
-              <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[8px] font-black text-slate-950">
-                RAGE
-              </span>
-            )}
-            {(hud.gaijinWeedRatio ?? 0) > 0.01 && (
-              <span className="rounded bg-emerald-400 px-1.5 py-0.5 text-[8px] font-black text-slate-950">
-                HAZE
-              </span>
-            )}
-          </div>
-        )}
-        {hud.isDrunkStage && typeof hud.sakeMeter === 'number' && (
-          <div className="mt-1 flex items-center gap-1.5">
-            <Wine
-              className={`h-3.5 w-3.5 shrink-0 ${
-                hud.isVomiting
-                  ? 'text-lime-400 animate-bounce'
-                  : hud.sakeMeter < 30
-                    ? 'text-red-400 animate-pulse'
-                    : 'text-amber-300'
-              }`}
-            />
-            <span className="text-[10px] font-black uppercase text-amber-200 arcade-stroke-sm">
-              {hud.isVomiting
-                ? 'BERO!'
-                : hud.sakeMeter < 30
-                  ? 'DRINK!'
-                  : (hud.recentSakeCount ?? 0) >= 4
-                    ? '4/5!'
-                    : hud.drunkLevelLabel || 'SAKE'}
-            </span>
-            <div className="h-2 flex-1 overflow-hidden rounded-full border border-slate-950 bg-slate-900/90">
-              <div
-                className={`h-full transition-all duration-100 ${
-                  hud.isVomiting
-                    ? 'bg-gradient-to-r from-lime-500 to-emerald-400 animate-pulse'
-                    : hud.sakeMeter < 30
-                      ? 'bg-gradient-to-r from-red-600 to-orange-400 animate-pulse'
-                      : 'bg-gradient-to-r from-amber-500 via-yellow-300 to-emerald-400'
-                }`}
-                style={{ width: `${hud.sakeMeter}%` }}
-              />
-            </div>
-            <span
-              className={`font-arcade text-xs tabular-nums arcade-stroke-sm ${
-                hud.isVomiting
-                  ? 'text-lime-400'
-                  : hud.sakeMeter < 30
-                    ? 'text-red-400'
-                    : 'text-yellow-300'
-              }`}
-            >
-              {hud.sakeMeter}%
-            </span>
-          </div>
-        )}
-        {hud.isDailyChallenge && (
-          <div
-            className={`mt-1 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wide arcade-stroke-sm ${
-              hud.dailyObjectiveMet ? 'text-emerald-300' : 'text-amber-300'
-            }`}
-          >
-            <span>DAILY · {hud.dailyConstraintLabel}</span>
-            <span className="tabular-nums">
-              {hud.dailyObjectiveMet ? '✓ ' : ''}
-              {hud.dailyObjectiveProgress}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Special Combo Milestone / Sumo Smash Banner */}
-      {hud.comboBanner && (
-        <div className="pointer-events-none absolute top-24 sm:top-24 left-1/2 -translate-x-1/2 rounded-xl border-3 border-slate-950 bg-gradient-to-r from-amber-400 via-yellow-300 to-orange-400 px-5 py-1.5 font-arcade text-2xl sm:text-4xl tracking-wider text-slate-950 shadow-[0_6px_0_#0f172a] whitespace-nowrap">
-          {hud.comboBanner}
-        </div>
-      )}
-
-      {/* Final Sprint & Security Chaser Alerts */}
-      {hud.isFinalSprint && !hud.comboBanner && (
-        <div className="pointer-events-none absolute top-24 left-1/2 -translate-x-1/2 rounded-lg border-2 border-slate-950 bg-red-600 px-4 py-1 font-arcade text-xl sm:text-2xl tracking-wider text-yellow-300 shadow-lg animate-pulse whitespace-nowrap">
-          FINAL SPRINT! CATCH THE {hud.trainLabel}!
-        </div>
-      )}
-
-      {hud.chaserActive && (
-        <div className="pointer-events-none absolute top-36 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-lg border-2 border-slate-950 bg-blue-700 px-3 py-1 font-hud text-xs font-extrabold uppercase tracking-wider text-white shadow-lg animate-warning-shake">
-          <AlertTriangle className="h-4 w-4 text-yellow-300" />
-          <span>SECURITY GUARD CHASING! SWITCH LANES!</span>
-        </div>
-      )}
-
-      {hud.isVomiting && (
-        <div className="pointer-events-none absolute top-28 sm:top-32 left-1/2 -translate-x-1/2 w-[min(90vw,360px)] rounded-2xl border-3 border-slate-950 bg-gradient-to-b from-lime-400 to-emerald-600 px-4 py-2.5 text-center shadow-[0_6px_0_#0f172a]">
-          <div className="font-arcade text-2xl sm:text-3xl tracking-wider text-slate-950">
-            BERO BERO!! VOMITING!
-          </div>
-          <div className="text-xs font-black text-slate-950/90">
-            「ベロベロ〜…おえっぷ…飲み過ぎた〜！」
-          </div>
-          <div className="mt-1.5 flex items-center gap-2">
-            <div className="h-2.5 flex-1 overflow-hidden rounded-full border border-slate-950 bg-slate-950/75">
-              <div
-                className="h-full bg-yellow-300 transition-all duration-75"
-                style={{
-                  width: `${Math.min(100, Math.round(((hud.vomitCooldownRemaining ?? 0) / 3) * 100))}%`,
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
                 }}
-              />
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPause();
+                }}
+                aria-label="Pause Game"
+                className="relative z-30 cursor-pointer touch-manipulation flex h-11 w-11 items-center justify-center rounded-full border-2 border-white/85 bg-slate-950/75 text-white backdrop-blur-sm shadow transition-transform hover:scale-105 active:scale-95"
+              >
+                <Pause className="h-5 w-5 fill-white" />
+              </button>
             </div>
-            <span className="font-arcade text-lg text-slate-950 tabular-nums">
-              {(hud.vomitCooldownRemaining ?? 0).toFixed(1)}s
-            </span>
+
+            {showCompactDanger && (
+              <div className="flex items-center gap-1 rounded-md border border-red-400/70 bg-red-950/85 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-red-200 backdrop-blur-sm">
+                <AlertTriangle className="h-3 w-3 text-yellow-300 shrink-0" />
+                <span className="whitespace-nowrap">
+                  {hud.chaserActive
+                    ? 'SECURITY CHASE'
+                    : `AVOID ${hud.nearestDangerLabel ?? 'HAZARD'}`}
+                </span>
+              </div>
+            )}
           </div>
         </div>
-      )}
 
-      {hud.trainCrossingAlert && (
-        <div className="pointer-events-none absolute top-28 sm:top-32 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-xl border-3 border-slate-950 bg-red-600 px-4 py-1.5 font-arcade text-lg sm:text-2xl tracking-wider text-yellow-300 shadow-[0_5px_0_#0f172a] animate-warning-shake whitespace-nowrap">
-          <TrainFront className="h-5 w-5 text-yellow-300 shrink-0" />
-          <span>YAMANOTE CROSSING AHEAD — TIME IT OR JUMP!</span>
+        {/* Top-Center (Mobile): Single Compact Context-Aware Progress Bar */}
+        <div className="sm:hidden mt-1.5">
+          <ContextProgressBar hud={hud} />
         </div>
-      )}
+      </div>
 
-      {hud.nearTrackEdge && !hud.isVomiting && !hud.trainCrossingAlert && (
-        <div className="pointer-events-none absolute top-36 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-lg border-2 border-slate-950 bg-red-600 px-3.5 py-1 font-arcade text-lg sm:text-xl tracking-wider text-yellow-300 shadow-lg animate-warning-shake whitespace-nowrap">
-          <AlertTriangle className="h-4 w-4 text-yellow-300 shrink-0" />
-          <span>
-            {hud.nearTrackEdgeSide === 'left'
-              ? 'LEFT TRACK EDGE! STEER RIGHT →'
-              : '← RIGHT TRACK EDGE! STEER LEFT'}
-          </span>
-        </div>
-      )}
-
-      {hud.isDrunkSpinning && !hud.nearTrackEdge && !hud.isVomiting && (
-        <div className="pointer-events-none absolute top-36 left-1/2 -translate-x-1/2 rounded-lg border-2 border-slate-950 bg-amber-500 px-3.5 py-0.5 font-arcade text-lg tracking-wider text-slate-950 shadow-lg animate-pulse whitespace-nowrap">
-          DIZZY SPIN! COUNTER-STEER!
+      {/* Single Prioritized Top-Edge Alert Slot (never stacks or blocks center lanes) */}
+      {priorityAlert && !hud.isStageIntro && (
+        <div className="mt-1.5 flex justify-center px-3">
+          <div
+            className={`inline-flex max-w-[92vw] items-center gap-1.5 rounded-lg border px-3 py-1 font-hud text-[11px] sm:text-xs font-extrabold uppercase tracking-wider backdrop-blur-sm shadow ${
+              priorityAlert.tone === 'critical'
+                ? 'border-red-400/80 bg-red-950/85 text-yellow-200'
+                : priorityAlert.tone === 'toxic'
+                  ? 'border-lime-400/80 bg-lime-950/85 text-lime-200'
+                  : priorityAlert.tone === 'warn'
+                    ? 'border-amber-400/80 bg-amber-950/85 text-amber-100'
+                    : priorityAlert.tone === 'sprint'
+                      ? 'border-rose-400/80 bg-rose-950/85 text-yellow-200'
+                      : 'border-yellow-300/80 bg-slate-950/80 text-yellow-300'
+            }`}
+          >
+            {(priorityAlert.tone === 'critical' || priorityAlert.tone === 'warn') && (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-yellow-300" />
+            )}
+            <span className="truncate">{priorityAlert.text}</span>
+          </div>
         </div>
       )}
 
@@ -642,7 +635,9 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
               <div className="flex items-start gap-2">
                 <Wine className="h-4 w-4 shrink-0 text-lime-400 mt-0.5" />
                 <span>
-                  More sake = wilder wobble! Going without sake warps your vision, and drinking <strong className="text-lime-300">5 bottles in 18s</strong> triggers a <strong className="text-lime-300">3s vomit stop</strong>!
+                  More sake = wilder wobble! Going without sake warps your vision, and drinking{' '}
+                  <strong className="text-lime-300">5 bottles in 18s</strong> triggers a{' '}
+                  <strong className="text-lime-300">3s vomit stop</strong>!
                 </span>
               </div>
             </div>
@@ -658,164 +653,50 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
         </div>
       )}
 
-      {/* Obstacle / Foul warning toast */}
-      {hud.warningMessage && (
-        <div className="pointer-events-none absolute top-44 left-1/2 -translate-x-1/2 rounded-lg bg-red-600 px-4 py-1 font-arcade text-xl tracking-wide text-white border-2 border-slate-950 shadow-lg whitespace-nowrap">
-          {hud.warningMessage}
-        </div>
-      )}
-
-      {/* Middle-Right: "NO!" / "STAFF ONLY!" Dangerous NPC Sign (hidden on Stage 5 where no NPC can stop you) */}
-      {!hud.isGaijinStage && (
+      {/* Single Compact World-Projected NPC Speech Tag */}
+      {prioritizedBubble && !hud.isStageIntro && (
         <div
-          className={`fixed right-3 sm:right-6 top-[44%] -translate-y-1/2 flex flex-col items-center transition-all duration-150 ${
-            hud.dangerLevel > 0.25 || hud.chaserActive
-              ? 'scale-110 opacity-100 animate-warning-shake'
-              : 'scale-85 opacity-80'
-          }`}
+          key={prioritizedBubble.npcId}
+          style={{
+            left: `${prioritizedBubble.x}px`,
+            top: `${prioritizedBubble.y - 10}px`,
+            transform: 'translate(-50%, -100%)',
+          }}
+          className="pointer-events-none absolute transition-[left,top] duration-75 ease-linear"
         >
-          <div className="relative h-16 w-16 sm:h-22 sm:w-22 rounded-full border-4 border-red-600 bg-white/95 shadow-[0_4px_14px_rgba(0,0,0,0.45)] flex items-center justify-center overflow-hidden">
-            {hud.chikanInstantLose ? (
-              <svg width="56" height="56" viewBox="0 0 64 64" aria-hidden="true">
-                <path
-                  d="M12 62 C12 46 52 46 52 62 Z"
-                  fill="#581c87"
-                  stroke="#0f172a"
-                  strokeWidth="2"
-                />
-                <circle cx="32" cy="33" r="13" fill="#e8b896" stroke="#0f172a" strokeWidth="2" />
-                <rect x="19" y="29" width="11" height="6" rx="1.5" fill="#090d16" />
-                <rect x="34" y="29" width="11" height="6" rx="1.5" fill="#090d16" />
-                <line x1="30" y1="32" x2="34" y2="32" stroke="#0f172a" strokeWidth="2" />
-                <path d="M13 24 L51 24 L49 20 L15 20 Z" fill="#18181b" stroke="#0f172a" strokeWidth="1.5" />
-                <path d="M20 20 L44 20 L41 10 L23 10 Z" fill="#27272a" stroke="#0f172a" strokeWidth="1.5" />
-                <rect x="20" y="18" width="24" height="3" fill="#e879f9" />
-              </svg>
-            ) : (
-              <svg width="56" height="56" viewBox="0 0 64 64" aria-hidden="true">
-                <path
-                  d="M12 62 C12 46 52 46 52 62 Z"
-                  fill={hud.onlyStaffFoul ? '#065f46' : '#1d4ed8'}
-                  stroke="#0f172a"
-                  strokeWidth="2"
-                />
-                <path d="M27 48 L32 60 L37 48 Z" fill="#ffffff" />
-                <path
-                  d="M30 50 L34 50 L33 60 L31 60 Z"
-                  fill={hud.onlyStaffFoul ? '#10b981' : '#0f172a'}
-                />
-                <circle cx="32" cy="32" r="13" fill="#f3c6a5" stroke="#0f172a" strokeWidth="2" />
-                <rect x="22" y="29" width="8" height="6" rx="1" fill="#e0f2fe" stroke="#0f172a" strokeWidth="1.5" />
-                <rect x="34" y="29" width="8" height="6" rx="1" fill="#e0f2fe" stroke="#0f172a" strokeWidth="1.5" />
-                <line x1="30" y1="32" x2="34" y2="32" stroke="#0f172a" strokeWidth="1.5" />
-                <circle cx="26" cy="32" r="1.5" fill="#0f172a" />
-                <circle cx="38" cy="32" r="1.5" fill="#0f172a" />
-                <line x1="27" y1="39" x2="37" y2="39" stroke="#7c2d12" strokeWidth="2" strokeLinecap="round" />
-                <path
-                  d="M17 22 L47 22 L44 10 L20 10 Z"
-                  fill={hud.onlyStaffFoul ? '#047857' : '#1e3a8a'}
-                  stroke="#0f172a"
-                  strokeWidth="2"
-                />
-                <rect x="17" y="21" width="30" height="4" rx="1" fill="#0f172a" />
-                <circle cx="32" cy="15" r="3.2" fill="#facc15" stroke="#0f172a" strokeWidth="1" />
-              </svg>
-            )}
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="h-2 w-24 rotate-45 bg-red-600/90" />
-            </div>
+          <div
+            className={`max-w-[165px] truncate rounded-lg border px-2 py-0.5 text-center font-hud text-[11px] font-extrabold shadow ${
+              prioritizedBubble.isDangerous
+                ? 'border-red-400/80 bg-red-950/90 text-red-100'
+                : prioritizedBubble.isBump
+                  ? 'border-amber-300/80 bg-amber-950/90 text-amber-100'
+                  : 'border-white/25 bg-slate-950/80 text-white'
+            }`}
+          >
+            {prioritizedBubble.jp}
           </div>
-
-          <span className="font-arcade text-xl sm:text-2xl text-red-500 arcade-stroke -mt-2.5">
-            {hud.chikanInstantLose ? 'CHIKAN!' : hud.onlyStaffFoul ? 'STAFF!' : 'NO!'}
-          </span>
-
-          {hud.nearestDangerLabel && (
-            <div className="mt-0.5 rounded bg-red-600 px-2 py-0.5 font-hud text-[10px] sm:text-[11px] font-bold uppercase text-white shadow border border-slate-950 whitespace-nowrap">
-              AVOID {hud.nearestDangerLabel}!
-            </div>
-          )}
         </div>
       )}
 
-      {/* World-Projected NPC Japanese Thought & Speech Bubbles */}
-      {hud.speechBubbles.map((b) => {
-        const isThought = b.style === 'thought';
-        const borderClass = b.isDangerous
-          ? 'border-red-600 bg-red-50 text-slate-950'
-          : b.isBump
-            ? 'border-amber-500 bg-yellow-50 text-slate-950'
-            : 'border-slate-900 bg-white/95 text-slate-950';
-
-        return (
-          <div
-            key={b.npcId}
-            style={{
-              left: `${b.x}px`,
-              top: `${b.y}px`,
-              transform: 'translate(-50%, -100%)',
-            }}
-            className="pointer-events-none absolute flex flex-col items-center transition-[left,top] duration-75 ease-linear"
-          >
-            <div
-              className={`max-w-[190px] px-2.5 py-1.5 text-center shadow-[0_3px_0_rgba(15,23,42,0.85)] border-2 ${
-                isThought ? 'rounded-2xl' : 'rounded-xl'
-              } ${borderClass}`}
-            >
-              <div className="font-hud text-xs sm:text-sm font-black leading-tight tracking-tight">
-                {b.jp}
-              </div>
-              <div className="text-[10px] font-semibold text-slate-500 leading-tight mt-0.5">
-                {b.gloss}
-              </div>
-            </div>
-
-            {isThought ? (
-              <div className="mt-0.5 flex flex-col items-center gap-0.5">
-                <span className="h-2 w-2 rounded-full border border-slate-900 bg-white" />
-                <span className="h-1.5 w-1.5 rounded-full border border-slate-900 bg-white" />
-              </div>
-            ) : (
-              <div
-                className={`-mt-1 h-2.5 w-2.5 rotate-45 border-r-2 border-b-2 ${
-                  b.isDangerous
-                    ? 'border-red-600 bg-red-50'
-                    : b.isBump
-                      ? 'border-amber-500 bg-yellow-50'
-                      : 'border-slate-900 bg-white'
-                }`}
-              />
-            )}
-          </div>
-        );
-      })}
-
-      {/* World-Projected Comic Floating Score Popups */}
-      {popups.map((p) => {
+      {/* Capped Compact Floating Score Popups (max 3) */}
+      {visiblePopups.map((p) => {
         const colorClass =
-          p.variant === 'sumo'
-            ? 'text-yellow-300 text-5xl sm:text-6xl'
-            : p.variant === 'perfect'
-              ? 'text-yellow-300 text-4xl sm:text-5xl'
-              : p.variant === 'dodge'
-                ? 'text-emerald-300 text-2xl sm:text-3xl'
-                : p.variant === 'danger' || p.variant === 'warning'
-                  ? 'text-red-400 text-3xl'
-                  : 'text-amber-300 text-3xl sm:text-4xl';
+          p.variant === 'sumo' || p.variant === 'perfect'
+            ? 'text-yellow-300 text-2xl sm:text-3xl'
+            : p.variant === 'dodge'
+              ? 'text-emerald-300 text-lg sm:text-xl'
+              : p.variant === 'danger' || p.variant === 'warning'
+                ? 'text-red-400 text-xl sm:text-2xl'
+                : 'text-amber-300 text-xl sm:text-2xl';
         return (
           <div
             key={p.id}
-            style={{ left: p.x, top: p.y }}
+            style={{ left: p.x, top: p.y - 16 }}
             className="animate-pop-score pointer-events-none absolute flex flex-col items-center whitespace-nowrap"
           >
-            <span className={`font-arcade arcade-stroke ${colorClass}`}>
+            <span className={`font-arcade arcade-stroke-sm ${colorClass}`}>
               {p.text}
             </span>
-            {p.subtext && (
-              <span className="font-hud text-xs sm:text-sm font-extrabold text-white arcade-stroke-sm">
-                {p.subtext}
-              </span>
-            )}
           </div>
         );
       })}

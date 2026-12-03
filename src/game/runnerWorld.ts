@@ -8,6 +8,7 @@ import {
   StationZoneDef,
 } from '../types/game';
 import { createSeededRng } from './dailyChallenge';
+import { PropMaterialKind } from './propDestructionSystem';
 import { StationTextureSet } from './textures';
 
 export const LANE_XS = [-4.4, -2.2, 0, 2.2, 4.4] as const;
@@ -33,6 +34,29 @@ export interface RunnerObstacle {
   minZ: number;
   maxZ: number;
   kind: 'jump' | 'slide' | 'full';
+  smashed?: boolean;
+}
+
+export interface PropDestructionEvent {
+  kind:
+    | 'overhead_sign'
+    | 'departure_board'
+    | 'ceiling_light'
+    | 'ad_banner'
+    | 'ceiling_vent'
+    | 'portal'
+    | 'slide_gantry'
+    | 'pillar'
+    | 'ticket_gate'
+    | 'bench'
+    | 'luggage';
+  materialKind: PropMaterialKind;
+  title: string;
+  subtitle: string;
+  points: number;
+  pos: { x: number; y: number; z: number };
+  lateralBias?: number;
+  electric?: boolean;
 }
 
 export interface TicketGateTrigger {
@@ -84,6 +108,19 @@ export interface RunnerWorldResult {
   sakePickupSpots: SakePickupSpot[];
   getGroundY: (z: number) => number;
   getGroundSlope: (z: number) => number;
+  getCeilingHeight?: (z: number) => number | null;
+  processPropMotion: (
+    playerPos: THREE.Vector3,
+    prevZ: number,
+    playerVy: number,
+    canSmashGatePosts: boolean,
+    isHeavyMode: boolean
+  ) => PropDestructionEvent[];
+  smashPropObstacle: (
+    obsId: string,
+    playerPos: THREE.Vector3,
+    impactForce: number
+  ) => PropDestructionEvent | null;
   checkCrossingTrainHit?: (pos: THREE.Vector3) => boolean;
   getCrossingWarning?: (playerZ: number) => string | null;
   getZoneAtDistance: (distMeters: number) => StationZoneDef;
@@ -327,10 +364,172 @@ export function buildRunnerWorld(
   const chunks: WorldChunk[] = [];
   const animatedChevronStrips: THREE.Mesh[] = [];
   const animatedChevronSet = new Set<THREE.Object3D>();
+  const dynamicObjSet = new Set<THREE.Object3D>();
+  const markDynamicTree = (rootObj: THREE.Object3D) => {
+    rootObj.traverse((o) => {
+      dynamicObjSet.add(o);
+      o.matrixAutoUpdate = true;
+    });
+  };
   let chunkLookahead = initialQuality?.chunkLookahead ?? 125;
   let chunkBehind = initialQuality?.chunkBehind ?? 28;
   let showAmbientStreaks = initialQuality?.showAmbientStreaks ?? true;
   let reflectorEnabled = initialQuality?.enableReflector ?? !isSoftwareGl;
+
+  // Stage 5 Destructible State & Pooled Rubble Debris
+  interface DestructibleOverheadSign {
+    worldZ: number;
+    ceilY: number;
+    signPivot: THREE.Group;
+    boardPivot: THREE.Group | null;
+    signHits: number;
+    signRotX: number;
+    signVelX: number;
+    signRotZ: number;
+    signVelZ: number;
+    signRestTilt: number;
+    boardHits: number;
+    boardDetached: boolean;
+    boardRotX: number;
+    boardVelX: number;
+    boardRotZ: number;
+    boardVelZ: number;
+    boardRestTilt: number;
+    boardBasePos: THREE.Vector3;
+    boardFlyVel: THREE.Vector3;
+    boardFallSpin: THREE.Vector3;
+    lastHitTime: number;
+  }
+  interface DestructibleCeilingLight {
+    worldX: number;
+    worldY: number;
+    worldZ: number;
+    pivot: THREE.Group;
+    mesh: THREE.Mesh;
+    smashed: boolean;
+    rotX: number;
+    velX: number;
+    rotZ: number;
+    velZ: number;
+    restTiltZ: number;
+  }
+  interface DestructibleBannerOrVent {
+    kind: 'ad_banner' | 'ceiling_vent';
+    worldX: number;
+    minY: number;
+    maxY: number;
+    worldZ: number;
+    halfWidth: number;
+    pivot: THREE.Group;
+    smashed: boolean;
+    rotX: number;
+    velX: number;
+    rotZ: number;
+    velZ: number;
+    restTiltZ: number;
+    restTiltX: number;
+  }
+  interface DestructiblePortal {
+    worldZ: number;
+    pivot: THREE.Group;
+    smashed: boolean;
+    rotX: number;
+    velX: number;
+    rotZ: number;
+    restTiltX: number;
+  }
+  interface DestructibleSlideGantry {
+    obsId: string;
+    worldX: number;
+    worldY: number;
+    worldZ: number;
+    leftPost: THREE.Group;
+    rightPost: THREE.Group;
+    barGroup: THREE.Group;
+    barBasePos: THREE.Vector3;
+    smashed: boolean;
+    barVel: THREE.Vector3;
+    barSpin: THREE.Vector3;
+  }
+  interface DestructiblePillar {
+    obsId: string;
+    worldX: number;
+    worldY: number;
+    worldZ: number;
+    topGroup: THREE.Group;
+    smashed: boolean;
+    vel: THREE.Vector3;
+    spin: THREE.Vector3;
+    age: number;
+  }
+  interface DestructibleGateFlap {
+    obsId: string;
+    worldX: number;
+    worldY: number;
+    worldZ: number;
+    flap: THREE.Mesh;
+    basePos: THREE.Vector3;
+    smashed: boolean;
+    vel: THREE.Vector3;
+    spin: THREE.Vector3;
+  }
+  interface DestructibleGateChassis {
+    worldX: number;
+    worldY: number;
+    worldZ: number;
+    chassisGroup: THREE.Group;
+    readerHead: THREE.Group;
+    readerBasePos: THREE.Vector3;
+    smashed: boolean;
+    bentZ: number;
+    bentX: number;
+    readerVel: THREE.Vector3;
+    readerSpin: THREE.Vector3;
+  }
+  interface DestructibleBench {
+    obsId: string;
+    worldX: number;
+    worldY: number;
+    worldZ: number;
+    seat: THREE.Mesh;
+    legsGroup: THREE.Group;
+    seatBasePos: THREE.Vector3;
+    smashed: boolean;
+    seatVel: THREE.Vector3;
+    seatSpin: THREE.Vector3;
+    legsVel: THREE.Vector3;
+    legsSpin: THREE.Vector3;
+  }
+  interface DestructibleLuggage {
+    obsId: string;
+    worldX: number;
+    worldY: number;
+    worldZ: number;
+    c1: THREE.Mesh;
+    c2: THREE.Mesh;
+    strap: THREE.Mesh;
+    c1BasePos: THREE.Vector3;
+    c2BasePos: THREE.Vector3;
+    strapBasePos: THREE.Vector3;
+    smashed: boolean;
+    vel1: THREE.Vector3;
+    vel2: THREE.Vector3;
+    vel3: THREE.Vector3;
+    spin1: THREE.Vector3;
+    spin2: THREE.Vector3;
+  }
+
+  const overheadSigns: DestructibleOverheadSign[] = [];
+  const ceilingLights: DestructibleCeilingLight[] = [];
+  const overheadProps: DestructibleBannerOrVent[] = [];
+  let subwayPortal: DestructiblePortal | null = null;
+  const destructibleSlides = new Map<string, DestructibleSlideGantry>();
+  const destructiblePillars = new Map<string, DestructiblePillar>();
+  const destructibleFlaps = new Map<string, DestructibleGateFlap>();
+  const destructibleBenches = new Map<string, DestructibleBench>();
+  const destructibleLuggage = new Map<string, DestructibleLuggage>();
+  const destructibleGatePosts: DestructibleGateChassis[] = [];
+  let worldElapsed = 0;
 
   // Shared sculpted geometries & pooled PBR materials
   const chunkLen = 15;
@@ -452,6 +651,14 @@ export function buildRunnerWorld(
     roughness: 0.65,
     metalness: isSamurai ? 0.15 : 0.38,
   });
+  const stairRoofMat = isGaijin
+    ? new THREE.MeshStandardMaterial({
+        color: 0x111827,
+        roughness: 0.65,
+        metalness: 0.38,
+        side: THREE.DoubleSide,
+      })
+    : roofMat;
   const trussMat = new THREE.MeshStandardMaterial({
     color: isKawaii ? 0xf472b6 : isSamurai ? 0xb91c1c : isDrunk ? 0xea580c : isShinjuku ? 0x475569 : 0x64748b,
     normalMap: textures.metalNormal,
@@ -464,6 +671,11 @@ export function buildRunnerWorld(
     emissive: isKawaii ? 0xfbcfe8 : isSamurai ? 0xfef08a : isDrunk ? 0xfdba74 : isShinjuku ? 0xf5d0fe : 0xe0f2fe,
     emissiveIntensity: 0.85,
     roughness: 0.15,
+  });
+  const deadLightMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.55,
+    metalness: 0.4,
   });
   const lightShaftMat = new THREE.MeshBasicMaterial({
     map: textures.lightShaft,
@@ -675,15 +887,24 @@ export function buildRunnerWorld(
     return zones[zones.length - 1];
   };
 
+  const getChunkCeilH = (zoneId: StationZoneDef['id']): number => {
+    if (isGaijin) {
+      return zoneId === 'shopping_corridor' || zoneId === 'long_corridor' ? 6.35 : 6.85;
+    }
+    return zoneId === 'shopping_corridor' || zoneId === 'long_corridor' ? 6.4 : 8.2;
+  };
+
   const addJumpBench = (cg: THREE.Group, lane: number, z: number, id: string, label: string) => {
     const x = LANE_XS[lane];
     const worldZ = cg.position.z + z;
+    const worldY = getGroundY(worldZ);
     const b = new THREE.Group();
-    b.position.set(x, getGroundY(worldZ), z);
+    b.position.set(x, worldY, z);
     const seat = new THREE.Mesh(benchSeatGeo, woodMat);
     seat.position.y = 0.56;
     seat.castShadow = true;
     b.add(seat);
+    const legsGroup = new THREE.Group();
     [-0.65, 0.65].forEach((lx) => {
       const legF = new THREE.Mesh(benchLegGeo, steelMat);
       legF.position.set(lx, 0.27, 0.18);
@@ -693,9 +914,25 @@ export function buildRunnerWorld(
       legB.rotation.x = 0.18;
       const arm = new THREE.Mesh(benchArmGeo, steelMat);
       arm.position.set(lx * 1.24, 0.66, 0);
-      b.add(legF, legB, arm);
+      legsGroup.add(legF, legB, arm);
     });
+    b.add(legsGroup);
     cg.add(b);
+    markDynamicTree(b);
+    destructibleBenches.set(id, {
+      obsId: id,
+      worldX: x,
+      worldY,
+      worldZ,
+      seat,
+      legsGroup,
+      seatBasePos: seat.position.clone(),
+      smashed: false,
+      seatVel: new THREE.Vector3(),
+      seatSpin: new THREE.Vector3(),
+      legsVel: new THREE.Vector3(),
+      legsSpin: new THREE.Vector3(),
+    });
     obstacles.push({
       id,
       label,
@@ -711,8 +948,9 @@ export function buildRunnerWorld(
   const addJumpLuggageStack = (cg: THREE.Group, lane: number, z: number, id: string) => {
     const x = LANE_XS[lane];
     const worldZ = cg.position.z + z;
+    const worldY = getGroundY(worldZ);
     const g = new THREE.Group();
-    g.position.set(x, getGroundY(worldZ), z);
+    g.position.set(x, worldY, z);
     const c1 = new THREE.Mesh(lugLargeGeo, crateMat);
     c1.position.y = 0.28;
     c1.castShadow = true;
@@ -723,6 +961,25 @@ export function buildRunnerWorld(
     strap.position.y = 0.28;
     g.add(c1, c2, strap);
     cg.add(g);
+    markDynamicTree(g);
+    destructibleLuggage.set(id, {
+      obsId: id,
+      worldX: x,
+      worldY,
+      worldZ,
+      c1,
+      c2,
+      strap,
+      c1BasePos: c1.position.clone(),
+      c2BasePos: c2.position.clone(),
+      strapBasePos: strap.position.clone(),
+      smashed: false,
+      vel1: new THREE.Vector3(),
+      vel2: new THREE.Vector3(),
+      vel3: new THREE.Vector3(),
+      spin1: new THREE.Vector3(),
+      spin2: new THREE.Vector3(),
+    });
     obstacles.push({
       id,
       label: 'Luggage Stack',
@@ -738,21 +995,48 @@ export function buildRunnerWorld(
   const addSlideGantry = (cg: THREE.Group, lane: number, z: number, id: string, label: string) => {
     const x = LANE_XS[lane];
     const worldZ = cg.position.z + z;
+    const worldY = getGroundY(worldZ);
     const g = new THREE.Group();
-    g.position.set(x, getGroundY(worldZ), z);
-    [-0.95, 0.95].forEach((px) => {
+    g.position.set(x, worldY, z);
+
+    const makePost = (px: number) => {
+      const pg = new THREE.Group();
+      pg.position.set(px, 0, 0);
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 2.7, 12), steelMat);
-      post.position.set(px, 1.35, 0);
+      post.position.set(0, 1.35, 0);
       const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.12, 12), pillarRingMat);
-      foot.position.set(px, 0.06, 0);
-      g.add(post, foot);
-    });
+      foot.position.set(0, 0.06, 0);
+      pg.add(post, foot);
+      g.add(pg);
+      return pg;
+    };
+    const leftPost = makePost(-0.95);
+    const rightPost = makePost(0.95);
+
+    const barGroup = new THREE.Group();
+    barGroup.position.set(0, 1.62, 0);
     const bar = new THREE.Mesh(slideBarGeo, warnBannerMat);
-    bar.position.y = 1.62;
     const trim = new THREE.Mesh(slideTrimGeo, warnStripeMat);
-    trim.position.y = 1.29;
-    g.add(bar, trim);
+    trim.position.y = -0.33;
+    barGroup.add(bar, trim);
+    g.add(barGroup);
     cg.add(g);
+
+    markDynamicTree(g);
+    destructibleSlides.set(id, {
+      obsId: id,
+      worldX: x,
+      worldY,
+      worldZ,
+      leftPost,
+      rightPost,
+      barGroup,
+      barBasePos: barGroup.position.clone(),
+      smashed: false,
+      barVel: new THREE.Vector3(),
+      barSpin: new THREE.Vector3(),
+    });
+
     obstacles.push({
       id,
       label,
@@ -768,19 +1052,43 @@ export function buildRunnerWorld(
   const addFullPillar = (cg: THREE.Group, lane: number, z: number, id: string) => {
     const x = LANE_XS[lane];
     const worldZ = cg.position.z + z;
+    const worldY = getGroundY(worldZ);
     const p = new THREE.Group();
-    p.position.set(x, getGroundY(worldZ), z);
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.5, 7.6, 18), pillarMat);
-    shaft.position.y = 3.8;
-    shaft.castShadow = true;
+    p.position.set(x, worldY, z);
+
+    const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.51, 0.54, 1.08, 16), pillarMat);
+    stump.position.y = 0.54;
+    stump.castShadow = true;
     const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.62, 0.34, 18), pillarRingMat);
     baseRing.position.y = 0.17;
+    p.add(stump, baseRing);
+
+    const topGroup = new THREE.Group();
+    topGroup.position.y = 1.08;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.49, 6.4, 18), pillarMat);
+    shaft.position.y = 3.2;
+    shaft.castShadow = true;
     const midRing = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.16, 18), pillarRingMat);
-    midRing.position.y = 3.1;
+    midRing.position.y = 2.02;
     const ad = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.65, 18), posterMat);
-    ad.position.y = 2.0;
-    p.add(shaft, baseRing, midRing, ad);
+    ad.position.y = 0.96;
+    topGroup.add(shaft, midRing, ad);
+    p.add(topGroup);
     cg.add(p);
+
+    markDynamicTree(p);
+    destructiblePillars.set(id, {
+      obsId: id,
+      worldX: x,
+      worldY,
+      worldZ,
+      topGroup,
+      smashed: false,
+      vel: new THREE.Vector3(),
+      spin: new THREE.Vector3(),
+      age: 0,
+    });
+
     obstacles.push({
       id,
       label: 'Station Pillar',
@@ -816,9 +1124,101 @@ export function buildRunnerWorld(
             ? textures.shinjukuDepartureBoard
             : textures.departureBoard;
 
-  const addOverheadSignGantry = (cg: THREE.Group, zOffset: number, withDepartureBoard: boolean) => {
+  const addOverheadSignGantry = (
+    cg: THREE.Group,
+    zOffset: number,
+    withDepartureBoard: boolean,
+    zoneIdForHeight: StationZoneDef['id'] = 'concourse'
+  ) => {
+    const worldZ = cg.position.z + zOffset;
+    const gy = getGroundY(worldZ);
+    if (isGaijin) {
+      const ch = getChunkCeilH(zoneIdForHeight);
+      const ceilY = gy + ch - 0.16;
+      const gantryRoot = new THREE.Group();
+      gantryRoot.position.set(0, ceilY, zOffset);
+
+      const signPivot = new THREE.Group();
+      signPivot.position.set(0, 0, 0);
+      [-4.2, 4.2].forEach((rx) => {
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.15, 8), steelMat);
+        rod.position.set(rx, -0.58, 0);
+        signPivot.add(rod);
+      });
+      const signBox = new THREE.Mesh(
+        createRoundedRectGeo(11.9, 1.68, 0.34, 0.12, 0.04),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.72 })
+      );
+      signBox.position.set(0, -1.35, 0);
+      const signFrontMat = new THREE.MeshStandardMaterial({
+        map: overheadSignTex,
+        emissive: 0xffffff,
+        emissiveMap: overheadSignTex,
+        emissiveIntensity: 0.52,
+        roughness: 0.22,
+      });
+      const front = new THREE.Mesh(new THREE.PlaneGeometry(11.6, 1.52), signFrontMat);
+      front.position.set(0, -1.35, 0.18);
+      signPivot.add(signBox, front);
+      gantryRoot.add(signPivot);
+
+      let boardPivot: THREE.Group | null = null;
+      if (withDepartureBoard) {
+        boardPivot = new THREE.Group();
+        boardPivot.position.set(0, -2.18, 0);
+        [-1.35, 1.35].forEach((bx) => {
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.52, 8), steelMat);
+          rod.position.set(bx, -0.25, 0);
+          boardPivot!.add(rod);
+        });
+        const board = new THREE.Mesh(
+          createRoundedRectGeo(4.12, 1.24, 0.28, 0.1, 0.03),
+          new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.28, metalness: 0.65 })
+        );
+        board.position.set(0, -0.82, 0);
+        const led = new THREE.Mesh(
+          new THREE.PlaneGeometry(3.9, 1.08),
+          new THREE.MeshStandardMaterial({
+            map: departureBoardTex,
+            emissive: 0xffffff,
+            emissiveMap: departureBoardTex,
+            emissiveIntensity: 0.68,
+          })
+        );
+        led.position.set(0, -0.82, 0.15);
+        boardPivot.add(board, led);
+        gantryRoot.add(boardPivot);
+      }
+
+      cg.add(gantryRoot);
+      markDynamicTree(gantryRoot);
+      overheadSigns.push({
+        worldZ,
+        ceilY,
+        signPivot,
+        boardPivot,
+        signHits: 0,
+        signRotX: 0,
+        signVelX: 0,
+        signRotZ: 0,
+        signVelZ: 0,
+        signRestTilt: 0,
+        boardHits: 0,
+        boardDetached: false,
+        boardRotX: 0,
+        boardVelX: 0,
+        boardRotZ: 0,
+        boardVelZ: 0,
+        boardRestTilt: 0,
+        boardBasePos: boardPivot ? boardPivot.position.clone() : new THREE.Vector3(),
+        boardFlyVel: new THREE.Vector3(),
+        boardFallSpin: new THREE.Vector3(),
+        lastHitTime: -10,
+      });
+      return;
+    }
+
     const gantry = new THREE.Group();
-    const gy = getGroundY(cg.position.z + zOffset);
     gantry.position.set(0, gy + 5.4, zOffset);
     const signBox = new THREE.Mesh(
       createRoundedRectGeo(11.9, 1.82, 0.34, 0.12, 0.04),
@@ -979,11 +1379,12 @@ export function buildRunnerWorld(
       }
       // Shibuya Subway Entrance Portal right before descending the stairs (-170m)
       if (distStart >= 158 && distStart < 175) {
+        const portalPivot = new THREE.Group();
+        portalPivot.position.set(0, 6.4, -3.5);
         const portal = new THREE.Mesh(
           createRoundedRectGeo(14.8, 1.4, 1.2, 0.14, 0.04),
           new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.7 })
         );
-        portal.position.set(0, 6.4, -3.5);
         const banner = new THREE.Mesh(
           new THREE.PlaneGeometry(13.8, 1.15),
           new THREE.MeshStandardMaterial({
@@ -993,8 +1394,19 @@ export function buildRunnerWorld(
             emissiveIntensity: 0.65,
           })
         );
-        banner.position.set(0, 6.4, -2.88);
-        cg.add(portal, banner);
+        banner.position.set(0, 0, 0.62);
+        portalPivot.add(portal, banner);
+        cg.add(portalPivot);
+        markDynamicTree(portalPivot);
+        subwayPortal = {
+          worldZ: centerZ - 3.5,
+          pivot: portalPivot,
+          smashed: false,
+          rotX: 0,
+          velX: 0,
+          rotZ: 0,
+          restTiltX: 0,
+        };
       }
     }
 
@@ -1215,32 +1627,151 @@ export function buildRunnerWorld(
     }
 
     // Zone Ceiling, Steel Arch Trusses & Volumetric Light Shafts (open sky on Stage 5 Shibuya Crossing!)
-    const ceilH =
-      zone.id === 'shopping_corridor' || zone.id === 'long_corridor' ? 6.4 : 8.2;
+    const ceilH = getChunkCeilH(zone.id);
     if (!isOutdoorShibuya) {
-      const roof = new THREE.Mesh(ceilingGeo, roofMat);
-      roof.rotation.x = Math.PI / 2;
-      roof.position.set(0, chunkGroundY + ceilH, 0);
-      cg.add(roof);
+      if (isStaircaseShibuya) {
+        const stairRoofGeo = makeConformingFloorGeo(24.0, chunkLen, centerZ, ceilH, 12);
+        const stairRoof = new THREE.Mesh(stairRoofGeo, stairRoofMat);
+        cg.add(stairRoof);
+      } else {
+        const roof = new THREE.Mesh(ceilingGeo, roofMat);
+        roof.rotation.x = Math.PI / 2;
+        roof.position.set(0, chunkGroundY + ceilH, 0);
+        cg.add(roof);
+      }
 
       const accentMat = new THREE.MeshStandardMaterial({
         color: zone.accentColor,
         emissive: zone.accentColor,
         emissiveIntensity: 0.7,
       });
+      const trussOffset = isGaijin ? 0.92 : 1.55;
       const archTruss = new THREE.Mesh(archTrussGeo, trussMat);
-      archTruss.position.set(0, chunkGroundY + ceilH - 1.55, 0);
+      archTruss.position.set(0, chunkGroundY + ceilH - trussOffset, 0);
       const archNeon = new THREE.Mesh(archNeonGeo, accentMat);
-      archNeon.position.set(0, chunkGroundY + ceilH - 1.72, 0);
+      archNeon.position.set(0, chunkGroundY + ceilH - trussOffset - 0.17, 0);
       cg.add(archTruss, archNeon);
 
       [-4.2, 0, 4.2].forEach((lx) => {
-        const lp = new THREE.Mesh(lightGeo, lightMat);
-        lp.position.set(lx, chunkGroundY + ceilH - 0.14, -3.5);
-        const lp2 = new THREE.Mesh(lightGeo, lightMat);
-        lp2.position.set(lx, chunkGroundY + ceilH - 0.14, 3.5);
-        cg.add(lp, lp2);
+        [-3.5, 3.5].forEach((lz) => {
+          const lightWorldZ = centerZ + lz;
+          const lightBaseY = (isGaijin ? getGroundY(lightWorldZ) : chunkGroundY) + ceilH - 0.16;
+          if (isGaijin) {
+            const lightPivot = new THREE.Group();
+            lightPivot.position.set(lx, lightBaseY, lz);
+            const dropWire = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.025, 0.025, 0.24, 6),
+              steelMat
+            );
+            dropWire.position.set(0, -0.1, 0);
+            const lp = new THREE.Mesh(lightGeo, lightMat);
+            lp.position.set(0, -0.22, 0);
+            lightPivot.add(dropWire, lp);
+            cg.add(lightPivot);
+            markDynamicTree(lightPivot);
+            ceilingLights.push({
+              worldX: lx,
+              worldY: lightBaseY - 0.22,
+              worldZ: lightWorldZ,
+              pivot: lightPivot,
+              mesh: lp,
+              smashed: false,
+              rotX: 0,
+              velX: 0,
+              rotZ: 0,
+              velZ: 0,
+              restTiltZ: 0,
+            });
+          } else {
+            const lp = new THREE.Mesh(lightGeo, lightMat);
+            lp.position.set(lx, lightBaseY, lz);
+            cg.add(lp);
+          }
+        });
       });
+
+      // Stage 5 Underground Hanging Ad Banners & Overhead AC Vent Ducts for High-Jump Chaos!
+      if (isGaijin) {
+        const bannerLane = (i * 2 + 1) % 5;
+        const bx = LANE_XS[bannerLane];
+        const bz = 1.6;
+        const bWorldZ = centerZ + bz;
+        const bGroundY = getGroundY(bWorldZ);
+        const bCeilY = bGroundY + ceilH - 0.16;
+        const bannerPivot = new THREE.Group();
+        bannerPivot.position.set(bx, bCeilY, bz);
+        [-0.78, 0.78].forEach((rx) => {
+          const wire = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.02, 0.02, 1.35, 6),
+            steelMat
+          );
+          wire.position.set(rx, -0.68, 0);
+          bannerPivot.add(wire);
+        });
+        const bannerPanel = new THREE.Mesh(
+          createRoundedRectGeo(2.05, 1.12, 0.14, 0.06, 0.02),
+          i % 2 === 0 ? ramenSignMat : bentoSignMat
+        );
+        bannerPanel.position.set(0, -1.65, 0);
+        bannerPivot.add(bannerPanel);
+        cg.add(bannerPivot);
+        markDynamicTree(bannerPivot);
+        overheadProps.push({
+          kind: 'ad_banner',
+          worldX: bx,
+          minY: bCeilY - 2.25,
+          maxY: bCeilY - 1.0,
+          worldZ: bWorldZ,
+          halfWidth: 1.15,
+          pivot: bannerPivot,
+          smashed: false,
+          rotX: 0,
+          velX: 0,
+          rotZ: 0,
+          velZ: 0,
+          restTiltZ: 0,
+          restTiltX: 0,
+        });
+
+        if (i % 2 === 0) {
+          const ventLane = (bannerLane + 2) % 5;
+          const vx = LANE_XS[ventLane];
+          const vz = -4.2;
+          const vWorldZ = centerZ + vz;
+          const vCeilY = getGroundY(vWorldZ) + ceilH - 0.16;
+          const ventPivot = new THREE.Group();
+          ventPivot.position.set(vx, vCeilY, vz);
+          const duct = new THREE.Mesh(
+            createRoundedRectGeo(2.3, 0.62, 1.15, 0.06, 0.02),
+            steelMat
+          );
+          duct.position.set(0, -0.42, 0);
+          const grill = new THREE.Mesh(
+            new THREE.BoxGeometry(1.9, 0.36, 0.06),
+            warnStripeMat
+          );
+          grill.position.set(0, -0.42, 0.6);
+          ventPivot.add(duct, grill);
+          cg.add(ventPivot);
+          markDynamicTree(ventPivot);
+          overheadProps.push({
+            kind: 'ceiling_vent',
+            worldX: vx,
+            minY: vCeilY - 0.85,
+            maxY: vCeilY - 0.05,
+            worldZ: vWorldZ,
+            halfWidth: 1.25,
+            pivot: ventPivot,
+            smashed: false,
+            rotX: 0,
+            velX: 0,
+            rotZ: 0,
+            velZ: 0,
+            restTiltZ: 0,
+            restTiltX: 0,
+          });
+        }
+      }
 
       // Soft Volumetric Downward Light Shafts from Overhead Lamps
       if (i % 2 === 0) {
@@ -1310,6 +1841,81 @@ export function buildRunnerWorld(
       });
     }
 
+    const addTicketGateBank = (cgGroup: THREE.Group, zLocal = 0) => {
+      const bankWorldZ = cgGroup.position.z + zLocal;
+      const bankGroundY = getGroundY(bankWorldZ);
+      const [closedLane1, closedLane2] = pickTwoDistinctLanes(i * 2, i * 2 + 3);
+      [-5.5, -3.3, -1.1, 1.1, 3.3, 5.5].forEach((gx) => {
+        const chassisGroup = new THREE.Group();
+        chassisGroup.position.set(gx, bankGroundY, zLocal);
+        const chassis = new THREE.Mesh(gateChassisGeo, gateBodyMat);
+        chassisGroup.add(chassis);
+
+        const readerHead = new THREE.Group();
+        readerHead.position.set(0, 0.96, 0.62);
+        const reader = new THREE.Mesh(
+          createRoundedRectGeo(0.22, 0.06, 0.34, 0.04, 0.01),
+          icReaderMat
+        );
+        reader.rotation.x = 0.28;
+        const led = new THREE.Mesh(
+          createRoundedRectGeo(0.2, 0.14, 0.06, 0.03, 0.01),
+          greenLedMat
+        );
+        led.position.set(0, -0.24, 0.45);
+        readerHead.add(reader, led);
+        chassisGroup.add(readerHead);
+        cgGroup.add(chassisGroup);
+        markDynamicTree(chassisGroup);
+        destructibleGatePosts.push({
+          worldX: gx,
+          worldY: bankGroundY,
+          worldZ: bankWorldZ,
+          chassisGroup,
+          readerHead,
+          readerBasePos: readerHead.position.clone(),
+          smashed: false,
+          bentZ: 0,
+          bentX: 0,
+          readerVel: new THREE.Vector3(),
+          readerSpin: new THREE.Vector3(),
+        });
+      });
+      for (let l = 0; l < 5; l++) {
+        const lx = LANE_XS[l];
+        if (l === closedLane1 || l === closedLane2) {
+          const flap = new THREE.Mesh(gateFlapGeo, gateFlapMat);
+          flap.position.set(lx, bankGroundY + 0.44, zLocal);
+          cgGroup.add(flap);
+          const obsId = `gate-flap-${i}-${l}-${Math.round(zLocal)}`;
+          markDynamicTree(flap);
+          destructibleFlaps.set(obsId, {
+            obsId,
+            worldX: lx,
+            worldY: bankGroundY + 0.44,
+            worldZ: bankWorldZ,
+            flap,
+            basePos: flap.position.clone(),
+            smashed: false,
+            vel: new THREE.Vector3(),
+            spin: new THREE.Vector3(),
+          });
+          obstacles.push({
+            id: obsId,
+            label: 'Closed Ticket Gate',
+            lane: l,
+            minX: lx - 0.76,
+            maxX: lx + 0.76,
+            minZ: bankWorldZ - 0.24,
+            maxZ: bankWorldZ + 0.24,
+            kind: 'jump',
+          });
+        } else {
+          gateTriggers.push({ x: lx, z: bankWorldZ });
+        }
+      }
+    };
+
     // Zone-specific sculpted architecture & obstacles (procedurally varied when DailyWorldOptions is provided)
     if (zone.id === 'entrance') {
       if (!isOpenTrackChunk && !isOutdoorShibuya) {
@@ -1353,7 +1959,7 @@ export function buildRunnerWorld(
           });
         }
       }
-      if (i === 1) addOverheadSignGantry(cg, 0, true);
+      if (i === 1) addOverheadSignGantry(cg, 0, true, zone.id);
       if (i >= 3) {
         const [laneA, laneB] = pickTwoDistinctLanes(i, i + 2);
         addJumpBench(cg, laneA, -2, `ent-bench-${i}`, 'Entrance Bench');
@@ -1361,47 +1967,14 @@ export function buildRunnerWorld(
       }
     } else if (zone.id === 'ticket_gates') {
       if (zoneStep % 2 === 0 && !isOutdoorShibuya) {
-        const [closedLane1, closedLane2] = pickTwoDistinctLanes(i * 2, i * 2 + 3);
-        [-5.5, -3.3, -1.1, 1.1, 3.3, 5.5].forEach((gx) => {
-          const chassis = new THREE.Mesh(gateChassisGeo, gateBodyMat);
-          chassis.position.set(gx, chunkGroundY, 0);
-          const reader = new THREE.Mesh(
-            createRoundedRectGeo(0.22, 0.06, 0.34, 0.04, 0.01),
-            icReaderMat
-          );
-          reader.position.set(gx, chunkGroundY + 0.96, 0.62);
-          reader.rotation.x = 0.28;
-          const led = new THREE.Mesh(
-            createRoundedRectGeo(0.2, 0.14, 0.06, 0.03, 0.01),
-            greenLedMat
-          );
-          led.position.set(gx, chunkGroundY + 0.72, 1.07);
-          cg.add(chassis, reader, led);
-        });
-        for (let l = 0; l < 5; l++) {
-          const lx = LANE_XS[l];
-          if (l === closedLane1 || l === closedLane2) {
-            const flap = new THREE.Mesh(gateFlapGeo, gateFlapMat);
-            flap.position.set(lx, chunkGroundY + 0.44, 0);
-            cg.add(flap);
-            obstacles.push({
-              id: `gate-flap-${i}-${l}`,
-              label: 'Closed Ticket Gate',
-              lane: l,
-              minX: lx - 0.76,
-              maxX: lx + 0.76,
-              minZ: centerZ - 0.22,
-              maxZ: centerZ + 0.22,
-              kind: 'jump',
-            });
-          } else {
-            gateTriggers.push({ x: lx, z: centerZ });
-          }
-        }
+        addTicketGateBank(cg, 0);
       } else if (zoneStep === 1 || zoneStep === 3) {
         addSlideGantry(cg, randInt(5, i + 1), 0, `gate-slide-${i}`, 'Transfer Overhead Sign');
       }
     } else if (zone.id === 'shopping_corridor') {
+      if (isGaijin && zoneStep % 2 === 1) {
+        addOverheadSignGantry(cg, -1.5, true, zone.id);
+      }
       if (isOpenTrackChunk) {
         if (zoneStep % 2 === 0) addOverheadSignGantry(cg, -1, false);
         [-5.1, 5.1].forEach((sx, sideIdx) => {
@@ -1468,7 +2041,11 @@ export function buildRunnerWorld(
       if (i % 2 === 1 && !isStaircaseShibuya) addJumpLuggageStack(cg, laneA, 3.0, `shop-lug-${i}`);
       if (i % 2 === 0 && !isStaircaseShibuya) addFullPillar(cg, laneB, -5.0, `shop-pil-${i}`);
     } else if (zone.id === 'concourse') {
-      if (zoneStep % 2 === 0) addOverheadSignGantry(cg, 0, true);
+      if (zoneStep % 2 === 0) addOverheadSignGantry(cg, 0, true, zone.id);
+      if (isGaijin && (zoneStep === 0 || zoneStep === 2)) {
+        // Subway concourse ticket gate banks right at the bottom of the Shibuya stairs!
+        addTicketGateBank(cg, 3.5);
+      }
       if (!isOpenTrackChunk) {
         const bb = new THREE.Mesh(
           createRoundedRectGeo(0.42, 4.6, 2.45, 0.1, 0.03),
@@ -1484,10 +2061,13 @@ export function buildRunnerWorld(
       }
 
       const [laneA, laneB] = pickTwoDistinctLanes(i, i + 2);
-      if (i % 2 === 0) addFullPillar(cg, laneA, -3.5, `conc-pil-${i}`);
+      if (i % 2 === 0 || isGaijin) addFullPillar(cg, laneA, -3.5, `conc-pil-${i}`);
       if (i % 2 === 1) addJumpBench(cg, laneB, 2.0, `conc-bench-${i}`, 'Concourse Bench');
       if (zoneStep === 2) addSlideGantry(cg, randInt(5, i + 3), 4.5, `conc-slide-${i}`, 'Low Signage');
     } else if (zone.id === 'escalators') {
+      if (isGaijin && zoneStep % 2 === 0) {
+        addOverheadSignGantry(cg, -2.5, true, zone.id);
+      }
       const [boostLane1, boostLane2] = pickTwoDistinctLanes(i, i + 2);
       [boostLane1, boostLane2].forEach((bl) => {
         const bx = LANE_XS[bl];
@@ -1521,13 +2101,20 @@ export function buildRunnerWorld(
         const lugLane = (boostLane1 + 1) % 5;
         addJumpLuggageStack(cg, lugLane, 3.5, `esc-lug-${i}`);
       }
+      if (isGaijin && i % 2 === 0 && Math.abs(centerZ - (-480)) > 14) {
+        const pilLane = (boostLane2 + 1) % 5;
+        addFullPillar(cg, pilLane, 2.5, `esc-pil-${i}`);
+      }
     } else if (zone.id === 'long_corridor') {
+      if (isGaijin && zoneStep % 2 === 0) {
+        addOverheadSignGantry(cg, 0, true, zone.id);
+      }
       const [laneA, laneB] = pickTwoDistinctLanes(i + 1, i + 3);
       if (zoneStep === 1) addSlideGantry(cg, randInt(5, i), -3.5, `corr-slide1-${i}`, 'Express Beam');
       if (i % 2 === 0) addJumpBench(cg, laneA, 0, `corr-jump-${i}`, 'Corridor Barrier');
-      if (i % 2 === 1) addFullPillar(cg, laneB, 3.5, `corr-pil-${i}`);
+      if (i % 2 === 1 || isGaijin) addFullPillar(cg, laneB, 3.5, `corr-pil-${i}`);
     } else if (zone.id === 'platform') {
-      if (zoneStep === 0) addOverheadSignGantry(cg, 0, true);
+      if (zoneStep === 0) addOverheadSignGantry(cg, 0, true, zone.id);
       if (i % 2 === 0 && centerZ > -(totalDistance - 12)) {
         addJumpLuggageStack(cg, randInt(4, i), 0, `plat-lug-${i}`);
       }
@@ -1535,7 +2122,7 @@ export function buildRunnerWorld(
 
     cg.updateMatrixWorld(true);
     cg.traverse((obj) => {
-      if (!animatedChevronSet.has(obj)) {
+      if (!animatedChevronSet.has(obj) && !dynamicObjSet.has(obj)) {
         obj.matrixAutoUpdate = false;
       }
     });
@@ -1648,11 +2235,59 @@ export function buildRunnerWorld(
   });
 
   const coachGeo = createShinkansenCoachGeo(13.5);
+  const splitCoachGeo = createShinkansenCoachGeo(5.7);
   for (let c = -1; c <= 1; c++) {
-    const coach = new THREE.Mesh(coachGeo, trainCarMat);
-    coach.position.set(0, 0, c * 14.1);
-    coach.castShadow = true;
-    trainGroup.add(coach);
+    if (c === 0) {
+      // Split center coach around a real recessed boarding vestibule (z = -1.1..+1.1)
+      const frontHalf = new THREE.Mesh(splitCoachGeo, trainCarMat);
+      frontHalf.position.set(0, 0, -3.95);
+      frontHalf.castShadow = true;
+      const rearHalf = new THREE.Mesh(splitCoachGeo, trainCarMat);
+      rearHalf.position.set(0, 0, 3.95);
+      rearHalf.castShadow = true;
+      trainGroup.add(frontHalf, rearHalf);
+
+      const cabinFloorMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.65,
+      });
+      const cabinWallMat = new THREE.MeshStandardMaterial({
+        color: 0xfef3c7,
+        emissive: 0xfde68a,
+        emissiveIntensity: 0.48,
+        roughness: 0.5,
+      });
+      const cabinRoofMat = new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        roughness: 0.35,
+      });
+
+      const vestFloor = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 2.35), cabinFloorMat);
+      vestFloor.position.set(-0.15, 0.71, 0);
+      const vestRoof = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.28, 2.35), cabinRoofMat);
+      vestRoof.position.set(-0.15, 2.74, 0);
+      const vestBackWall = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.1, 2.35), cabinWallMat);
+      vestBackWall.position.set(0.85, 1.75, 0);
+      const vestLight = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.7, 1.8),
+        new THREE.MeshBasicMaterial({ color: 0xfef9c3, side: THREE.DoubleSide })
+      );
+      vestLight.rotation.x = Math.PI / 2;
+      vestLight.position.set(-0.2, 2.58, 0);
+
+      [-1.08, 1.08].forEach((jz) => {
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.05, 0.14), cabinWallMat);
+        jamb.position.set(-0.25, 1.75, jz);
+        trainGroup.add(jamb);
+      });
+
+      trainGroup.add(vestFloor, vestRoof, vestBackWall, vestLight);
+    } else {
+      const coach = new THREE.Mesh(coachGeo, trainCarMat);
+      coach.position.set(0, 0, c * 14.1);
+      coach.castShadow = true;
+      trainGroup.add(coach);
+    }
   }
 
   const noseGeo = createShinkansenNoseGeo();
@@ -1678,23 +2313,45 @@ export function buildRunnerWorld(
     trainGroup.add(hl);
   });
 
-  const doorGlow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.75, 2.2),
-    new THREE.MeshBasicMaterial({ color: 0xfef08a })
+  // Level boarding ramp/bridge between platform edge and train vestibule
+  const boardingBridge = new THREE.Mesh(
+    new THREE.BoxGeometry(2.2, 0.14, 2.55),
+    steelMat
   );
-  doorGlow.rotation.y = -Math.PI / 2;
-  doorGlow.position.set(-1.43, 1.32, 0);
-  trainGroup.add(doorGlow);
+  boardingBridge.position.set(6.25, -0.05, trainStartZ);
+  const boardingTrim = new THREE.Mesh(
+    new THREE.BoxGeometry(2.22, 0.04, 0.16),
+    warnBannerMat
+  );
+  boardingTrim.position.set(6.25, 0.03, trainStartZ + 1.22);
+  const boardingTrimBack = boardingTrim.clone();
+  boardingTrimBack.position.z = trainStartZ - 1.22;
+  platformGroup.add(boardingBridge, boardingTrim, boardingTrimBack);
 
   const doorPanelMat = new THREE.MeshStandardMaterial({
     color: isKawaii ? 0xdb2777 : isSamurai ? 0x7f1d1d : isDrunk ? 0xea580c : isGaijin ? 0x65a30d : isShinjuku ? 0x881337 : 0x1e3a8a,
     roughness: 0.18,
     metalness: 0.55,
   });
-  const doorLeft = new THREE.Mesh(createRoundedRectGeo(0.08, 2.2, 0.9, 0.03, 0.01), doorPanelMat);
-  const doorRight = new THREE.Mesh(createRoundedRectGeo(0.08, 2.2, 0.9, 0.03, 0.01), doorPanelMat);
-  doorLeft.position.set(-1.47, 1.32, -1.25);
-  doorRight.position.set(-1.47, 1.32, 1.25);
+  const doorWindowMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f2fe,
+    emissive: 0xbae6fd,
+    emissiveIntensity: 0.35,
+    roughness: 0.1,
+    metalness: 0.2,
+  });
+  const makeTrainDoor = () => {
+    const dGroup = new THREE.Group();
+    const panel = new THREE.Mesh(createRoundedRectGeo(0.08, 2.04, 0.92, 0.03, 0.01), doorPanelMat);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.72, 0.48), doorWindowMat);
+    win.position.y = 0.36;
+    dGroup.add(panel, win);
+    return dGroup;
+  };
+  const doorLeft = makeTrainDoor();
+  const doorRight = makeTrainDoor();
+  doorLeft.position.set(-1.44, 1.78, -1.25);
+  doorRight.position.set(-1.44, 1.78, 1.25);
   trainGroup.add(doorLeft, doorRight);
 
   platformGroup.add(trainGroup);
@@ -1943,6 +2600,290 @@ export function buildRunnerWorld(
     sakePickupSpots,
     getGroundY,
     getGroundSlope,
+    getCeilingHeight: isGaijin
+      ? (z: number) => {
+          const dist = Math.max(0, -z);
+          if (dist < 175) return null;
+          const zone = getZoneAtDistance(dist);
+          return getGroundY(z) + getChunkCeilH(zone.id) - 0.14;
+        }
+      : undefined,
+    processPropMotion: (
+      playerPos: THREE.Vector3,
+      prevZ: number,
+      playerVy: number,
+      canSmashGatePosts: boolean,
+      isHeavyMode: boolean
+    ) => {
+      const events: PropDestructionEvent[] = [];
+      const minZ = Math.min(prevZ, playerPos.z) - 0.55;
+      const maxZ = Math.max(prevZ, playerPos.z) + 0.55;
+      const playerHeadY = playerPos.y + 2.08;
+      const playerMinY = playerPos.y;
+
+      if (isGaijin) {
+        // 1. Overhead Station Name Signs & Hanging Next-Train Arrival Boards
+        for (const os of overheadSigns) {
+          if (os.worldZ < minZ - 0.6 || os.worldZ > maxZ + 0.6) continue;
+          if (worldElapsed - os.lastHitTime < 0.22) continue;
+
+          if (os.boardPivot && !os.boardDetached && Math.abs(playerPos.x) < 2.35) {
+            const bBot = os.ceilY - 3.55;
+            const bTop = os.ceilY - 2.05;
+            if (playerHeadY >= bBot && playerMinY <= bTop) {
+              os.lastHitTime = worldElapsed;
+              os.boardHits += 1;
+              if (os.boardHits >= 1 && (isHeavyMode || playerVy > 3.5 || os.boardHits >= 2)) {
+                os.boardDetached = true;
+                os.boardFlyVel.set(
+                  (playerPos.x >= 0 ? -1 : 1) * 2.5 + (Math.random() - 0.5) * 4,
+                  4.8 + Math.max(0, playerVy * 0.25),
+                  -14 - Math.random() * 5
+                );
+                os.boardFallSpin.set(-9.5, (Math.random() - 0.5) * 11, (Math.random() - 0.5) * 9);
+              } else {
+                os.boardVelX = -13.5;
+                os.boardVelZ = (playerPos.x >= 0 ? 1 : -1) * 7.5;
+                os.boardRestTilt = (playerPos.x >= 0 ? 1 : -1) * 0.42;
+              }
+              events.push({
+                kind: 'departure_board',
+                materialKind: 'metal',
+                title: os.boardDetached ? 'TIMETABLE SMASHED!' : 'TRAINS DELAYED!!',
+                subtitle: os.boardDetached ? 'NEXT TRAIN: CANCELLED!' : 'ARRIVAL BOARD WRECKED!',
+                points: os.boardDetached ? 320 : 220,
+                pos: { x: playerPos.x, y: bBot + 0.3, z: os.worldZ },
+                electric: true,
+              });
+              continue;
+            }
+          }
+
+          if (Math.abs(playerPos.x) < 6.0) {
+            const sBot = os.ceilY - 2.25;
+            const sTop = os.ceilY - 0.35;
+            if (playerHeadY >= sBot && playerMinY <= sTop) {
+              os.lastHitTime = worldElapsed;
+              os.signHits += 1;
+              os.signVelX = -11.5 - Math.max(0, playerVy * 0.4);
+              os.signVelZ = (playerPos.x >= 0 ? 1 : -1) * 6.5;
+              os.signRestTilt = (playerPos.x >= 0 ? 1 : -1) * Math.min(0.36, 0.18 * os.signHits);
+              events.push({
+                kind: 'overhead_sign',
+                materialKind: 'metal',
+                title: os.signHits > 1 ? 'SIGN TORN LOOSE!' : 'NEXT STOP: BROKEN!',
+                subtitle: 'STATION NAME GANTRY BENT!',
+                points: 260,
+                pos: { x: playerPos.x, y: sBot + 0.4, z: os.worldZ },
+                electric: true,
+              });
+            }
+          }
+        }
+
+        // 2. Ceiling Fluorescent Light Banks
+        for (const cl of ceilingLights) {
+          if (cl.smashed) continue;
+          if (cl.worldZ < minZ - 0.4 || cl.worldZ > maxZ + 0.4) continue;
+          if (Math.abs(playerPos.x - cl.worldX) < 1.65 && playerHeadY >= cl.worldY - 0.55) {
+            cl.smashed = true;
+            cl.mesh.material = deadLightMat;
+            cl.velX = -14.0;
+            cl.velZ = (playerPos.x >= cl.worldX ? 1 : -1) * 9.5;
+            cl.restTiltZ = (playerPos.x >= cl.worldX ? 1 : -1) * 0.56;
+            events.push({
+              kind: 'ceiling_light',
+              materialKind: 'glass_spark',
+              title: 'LIGHTS OUT!',
+              subtitle: 'FLUORESCENT TUBE SHATTERED!',
+              points: 180,
+              pos: { x: cl.worldX, y: cl.worldY, z: cl.worldZ },
+              electric: true,
+            });
+          }
+        }
+
+        // 3. Hanging Ad Banners & Overhead AC Vent Ducts
+        for (const op of overheadProps) {
+          if (op.smashed) continue;
+          if (op.worldZ < minZ - 0.5 || op.worldZ > maxZ + 0.5) continue;
+          if (
+            Math.abs(playerPos.x - op.worldX) < op.halfWidth + 0.45 &&
+            playerHeadY >= op.minY &&
+            playerMinY <= op.maxY
+          ) {
+            op.smashed = true;
+            op.velX = -12.0;
+            op.velZ = (playerPos.x >= op.worldX ? 1 : -1) * 8.0;
+            op.restTiltZ = (playerPos.x >= op.worldX ? 1 : -1) * 0.48;
+            op.restTiltX = -0.35;
+            events.push({
+              kind: op.kind,
+              materialKind: op.kind === 'ad_banner' ? 'plastic_red' : 'metal',
+              title: op.kind === 'ad_banner' ? 'AD TORN DOWN!' : 'VENT BUSTED!',
+              subtitle: op.kind === 'ad_banner' ? 'SHIBUYA BANNER WRECKED!' : 'STATION AC SMASHED!',
+              points: op.kind === 'ad_banner' ? 160 : 200,
+              pos: { x: op.worldX, y: op.minY + 0.3, z: op.worldZ },
+              electric: op.kind === 'ceiling_vent',
+            });
+          }
+        }
+
+        // 4. Shibuya Subway Entrance Portal (158m–175m)
+        if (subwayPortal && !subwayPortal.smashed) {
+          if (subwayPortal.worldZ >= minZ - 0.8 && subwayPortal.worldZ <= maxZ + 0.8) {
+            if (playerHeadY >= 5.35) {
+              subwayPortal.smashed = true;
+              subwayPortal.velX = -10.5;
+              subwayPortal.restTiltX = -0.38;
+              subwayPortal.rotZ = (playerPos.x >= 0 ? 1 : -1) * 0.16;
+              events.push({
+                kind: 'portal',
+                materialKind: 'metal',
+                title: 'PORTAL DENTED!',
+                subtitle: 'SHIBUYA ENTRANCE CRACKED!',
+                points: 300,
+                pos: { x: playerPos.x, y: 5.8, z: subwayPortal.worldZ },
+                electric: true,
+              });
+            }
+          }
+        }
+      }
+
+      // 5. Ticket Gate Stainless Steel Dividers & IC Card Readers (all stages when breaking force is active!)
+      if (canSmashGatePosts) {
+        for (const gp of destructibleGatePosts) {
+          if (gp.smashed) continue;
+          if (gp.worldZ < minZ - 0.85 || gp.worldZ > maxZ + 0.85) continue;
+          const hitReach = isHeavyMode ? 1.25 : 0.82;
+          if (
+            Math.abs(playerPos.x - gp.worldX) < hitReach &&
+            playerMinY < gp.worldY + 1.55
+          ) {
+            gp.smashed = true;
+            const side = gp.worldX >= playerPos.x ? 1 : -1;
+            gp.bentX = -0.38;
+            gp.bentZ = side * 0.34;
+            gp.readerVel.set(side * (4.5 + Math.random() * 3), 6.2 + Math.random() * 2, -13);
+            gp.readerSpin.set(-10, side * 12, side * 9);
+            events.push({
+              kind: 'ticket_gate',
+              materialKind: 'metal',
+              title: 'GATE MACHINE SMASHED!',
+              subtitle: 'IC READER OBLITERATED!',
+              points: 280,
+              pos: { x: gp.worldX, y: gp.worldY + 0.95, z: gp.worldZ },
+              lateralBias: side,
+              electric: true,
+            });
+          }
+        }
+      }
+
+      return events;
+    },
+    smashPropObstacle: (obsId: string, playerPos: THREE.Vector3, impactForce: number) => {
+      const fScale = THREE.MathUtils.clamp(0.85 + impactForce * 0.25, 0.9, 1.55);
+
+      const pil = destructiblePillars.get(obsId);
+      if (pil && !pil.smashed) {
+        pil.smashed = true;
+        pil.age = 0;
+        const side = pil.worldX >= playerPos.x ? 1 : -1;
+        pil.vel.set(side * (3.2 + Math.random() * 2.5) * fScale, 4.6 * fScale, -10.5 * fScale);
+        pil.spin.set(-3.4 * fScale, side * 2.2, side * 1.8);
+        return {
+          kind: 'pillar',
+          materialKind: 'concrete',
+          title: impactForce >= 1.75 ? 'DEMOLITION TACKLE!' : 'PILLAR CRUMBLED!',
+          subtitle: 'CONCRETE SHATTERED!',
+          points: 350,
+          pos: { x: pil.worldX, y: pil.worldY + 1.5, z: pil.worldZ },
+          lateralBias: side,
+          electric: false,
+        };
+      }
+
+      const flap = destructibleFlaps.get(obsId);
+      if (flap && !flap.smashed) {
+        flap.smashed = true;
+        const side = (Math.random() - 0.5) * 2;
+        flap.vel.set(side * 4.5 * fScale, 7.2 * fScale, -16.5 * fScale);
+        flap.spin.set(-14, side * 10, side * 12);
+        return {
+          kind: 'ticket_gate',
+          materialKind: 'plastic_red',
+          title: 'GATE SMASHED!',
+          subtitle: 'NO TICKET NEEDED!',
+          points: 250,
+          pos: { x: flap.worldX, y: flap.worldY + 0.4, z: flap.worldZ },
+          lateralBias: side,
+          electric: true,
+        };
+      }
+
+      const slide = destructibleSlides.get(obsId);
+      if (slide && !slide.smashed) {
+        slide.smashed = true;
+        slide.leftPost.rotation.z = 0.52;
+        slide.leftPost.rotation.x = -0.35;
+        slide.rightPost.rotation.z = -0.52;
+        slide.rightPost.rotation.x = -0.35;
+        slide.barVel.set((Math.random() - 0.5) * 4, 6.8 * fScale, -15.5 * fScale);
+        slide.barSpin.set(-12, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8);
+        return {
+          kind: 'slide_gantry',
+          materialKind: 'metal',
+          title: 'BEAM SNAPPED!',
+          subtitle: 'OVERHEAD BAR WRECKED!',
+          points: 185,
+          pos: { x: slide.worldX, y: slide.worldY + 1.6, z: slide.worldZ },
+          electric: true,
+        };
+      }
+
+      const bench = destructibleBenches.get(obsId);
+      if (bench && !bench.smashed) {
+        bench.smashed = true;
+        const side = (Math.random() - 0.5) * 2;
+        bench.seatVel.set(side * 3.8 * fScale, 6.8 * fScale, -14.0 * fScale);
+        bench.seatSpin.set(-11, side * 8, side * 9);
+        bench.legsVel.set(-side * 4.5 * fScale, 4.4 * fScale, -10.5 * fScale);
+        bench.legsSpin.set(8, -side * 10, side * 7);
+        return {
+          kind: 'bench',
+          materialKind: 'wood',
+          title: 'BENCH SPLINTERED!',
+          subtitle: 'WOODEN PLANKS SHATTERED!',
+          points: 165,
+          pos: { x: bench.worldX, y: bench.worldY + 0.55, z: bench.worldZ },
+          lateralBias: side,
+          electric: false,
+        };
+      }
+
+      const lug = destructibleLuggage.get(obsId);
+      if (lug && !lug.smashed) {
+        lug.smashed = true;
+        lug.vel1.set(-3.8 * fScale, 6.2 * fScale, -13.5 * fScale);
+        lug.vel2.set(4.2 * fScale, 8.0 * fScale, -15.5 * fScale);
+        lug.vel3.set((Math.random() - 0.5) * 5, 5.4 * fScale, -11.5 * fScale);
+        lug.spin1.set(-9, 11, -7);
+        lug.spin2.set(12, -13, 9);
+        return {
+          kind: 'luggage',
+          materialKind: 'luggage',
+          title: 'LUGGAGE OBLITERATED!',
+          subtitle: 'SUITCASES FLYING!',
+          points: 165,
+          pos: { x: lug.worldX, y: lug.worldY + 0.55, z: lug.worldZ },
+          electric: false,
+        };
+      }
+
+      return null;
+    },
     checkCrossingTrainHit: isGaijin
       ? (pos: THREE.Vector3) => {
           for (const yc of yamanoteCrossings) {
@@ -1985,6 +2926,7 @@ export function buildRunnerWorld(
       }
     },
     update: (playerZ: number, elapsed: number, delta: number) => {
+      worldElapsed = elapsed;
       const maxZ = playerZ + chunkBehind;
       const minZ = playerZ - chunkLookahead;
       for (const chunk of chunks) {
@@ -2026,6 +2968,154 @@ export function buildRunnerWorld(
         });
       }
 
+      // Simulate Swinging / Broken / Crumbling Destructible World Objects
+      const dt = Math.min(delta, 0.05);
+      if (isGaijin) {
+        for (const os of overheadSigns) {
+          if (os.worldZ > maxZ + 12 || os.worldZ < minZ - 12) continue;
+          if (os.signHits > 0) {
+            os.signVelX += (-os.signRotX * 38 - os.signVelX * 3.4) * dt;
+            os.signRotX += os.signVelX * dt;
+            os.signVelZ += ((os.signRestTilt - os.signRotZ) * 32 - os.signVelZ * 3.2) * dt;
+            os.signRotZ += os.signVelZ * dt;
+            os.signPivot.rotation.set(os.signRotX, 0, os.signRotZ);
+          }
+          if (os.boardPivot) {
+            if (os.boardDetached) {
+              os.boardFlyVel.y -= 26 * dt;
+              os.boardPivot.position.addScaledVector(os.boardFlyVel, dt);
+              os.boardPivot.rotation.x += os.boardFallSpin.x * dt;
+              os.boardPivot.rotation.y += os.boardFallSpin.y * dt;
+              os.boardPivot.rotation.z += os.boardFallSpin.z * dt;
+              if (os.boardPivot.position.y < -9.5) {
+                os.boardPivot.visible = false;
+              }
+            } else if (os.boardHits > 0) {
+              os.boardVelX += (-os.boardRotX * 42 - os.boardVelX * 3.1) * dt;
+              os.boardRotX += os.boardVelX * dt;
+              os.boardVelZ += ((os.boardRestTilt - os.boardRotZ) * 30 - os.boardVelZ * 2.8) * dt;
+              os.boardRotZ += os.boardVelZ * dt;
+              os.boardPivot.rotation.set(os.boardRotX, 0, os.boardRotZ);
+            }
+          }
+        }
+
+        for (const cl of ceilingLights) {
+          if (!cl.smashed || cl.worldZ > maxZ + 12 || cl.worldZ < minZ - 12) continue;
+          cl.velX += (-cl.rotX * 44 - cl.velX * 2.6) * dt;
+          cl.rotX += cl.velX * dt;
+          cl.velZ += ((cl.restTiltZ - cl.rotZ) * 36 - cl.velZ * 2.4) * dt;
+          cl.rotZ += cl.velZ * dt;
+          cl.pivot.rotation.set(cl.rotX, 0, cl.rotZ);
+        }
+
+        for (const op of overheadProps) {
+          if (!op.smashed || op.worldZ > maxZ + 12 || op.worldZ < minZ - 12) continue;
+          op.velX += ((op.restTiltX - op.rotX) * 36 - op.velX * 2.5) * dt;
+          op.rotX += op.velX * dt;
+          op.velZ += ((op.restTiltZ - op.rotZ) * 32 - op.velZ * 2.4) * dt;
+          op.rotZ += op.velZ * dt;
+          op.pivot.rotation.set(op.rotX, 0, op.rotZ);
+        }
+
+        if (subwayPortal && subwayPortal.smashed) {
+          subwayPortal.velX += ((subwayPortal.restTiltX - subwayPortal.rotX) * 34 - subwayPortal.velX * 3.8) * dt;
+          subwayPortal.rotX += subwayPortal.velX * dt;
+          subwayPortal.pivot.rotation.set(subwayPortal.rotX, 0, subwayPortal.rotZ);
+        }
+      }
+
+      for (const pil of destructiblePillars.values()) {
+        if (!pil.smashed || !pil.topGroup.visible) continue;
+        pil.age += dt;
+        pil.vel.y -= 26 * dt;
+        pil.topGroup.position.addScaledVector(pil.vel, dt);
+        pil.topGroup.rotation.x += pil.spin.x * dt;
+        pil.topGroup.rotation.y += pil.spin.y * dt;
+        pil.topGroup.rotation.z += pil.spin.z * dt;
+        if (pil.age > 1.35) {
+          pil.topGroup.visible = false;
+        }
+      }
+
+      for (const fl of destructibleFlaps.values()) {
+        if (!fl.smashed || !fl.flap.visible) continue;
+        fl.vel.y -= 24 * dt;
+        fl.flap.position.addScaledVector(fl.vel, dt);
+        fl.flap.rotation.x += fl.spin.x * dt;
+        fl.flap.rotation.y += fl.spin.y * dt;
+        fl.flap.rotation.z += fl.spin.z * dt;
+        if (fl.flap.position.y < fl.worldY - 2.5) {
+          fl.flap.visible = false;
+        }
+      }
+
+      for (const sl of destructibleSlides.values()) {
+        if (!sl.smashed || !sl.barGroup.visible) continue;
+        sl.barVel.y -= 24 * dt;
+        sl.barGroup.position.addScaledVector(sl.barVel, dt);
+        sl.barGroup.rotation.x += sl.barSpin.x * dt;
+        sl.barGroup.rotation.y += sl.barSpin.y * dt;
+        sl.barGroup.rotation.z += sl.barSpin.z * dt;
+        if (sl.barGroup.position.y < -2.5) {
+          sl.barGroup.visible = false;
+        }
+      }
+
+      for (const b of destructibleBenches.values()) {
+        if (!b.smashed) continue;
+        if (b.seat.visible) {
+          b.seatVel.y -= 24 * dt;
+          b.seat.position.addScaledVector(b.seatVel, dt);
+          b.seat.rotation.x += b.seatSpin.x * dt;
+          b.seat.rotation.y += b.seatSpin.y * dt;
+          b.seat.rotation.z += b.seatSpin.z * dt;
+          b.legsVel.y -= 24 * dt;
+          b.legsGroup.position.addScaledVector(b.legsVel, dt);
+          b.legsGroup.rotation.x += b.legsSpin.x * dt;
+          b.legsGroup.rotation.z += b.legsSpin.z * dt;
+          if (b.seat.position.y < -2.5) {
+            b.seat.visible = false;
+            b.legsGroup.visible = false;
+          }
+        }
+      }
+
+      for (const l of destructibleLuggage.values()) {
+        if (!l.smashed || !l.c1.visible) continue;
+        l.vel1.y -= 24 * dt;
+        l.vel2.y -= 24 * dt;
+        l.vel3.y -= 24 * dt;
+        l.c1.position.addScaledVector(l.vel1, dt);
+        l.c2.position.addScaledVector(l.vel2, dt);
+        l.strap.position.addScaledVector(l.vel3, dt);
+        l.c1.rotation.x += l.spin1.x * dt;
+        l.c1.rotation.y += l.spin1.y * dt;
+        l.c2.rotation.x += l.spin2.x * dt;
+        l.c2.rotation.z += l.spin2.z * dt;
+        if (l.c1.position.y < -2.5) {
+          l.c1.visible = false;
+          l.c2.visible = false;
+          l.strap.visible = false;
+        }
+      }
+
+      for (const gp of destructibleGatePosts) {
+        if (!gp.smashed) continue;
+        gp.chassisGroup.rotation.x = THREE.MathUtils.damp(gp.chassisGroup.rotation.x, gp.bentX, 14, dt);
+        gp.chassisGroup.rotation.z = THREE.MathUtils.damp(gp.chassisGroup.rotation.z, gp.bentZ, 14, dt);
+        if (gp.readerHead.visible) {
+          gp.readerVel.y -= 24 * dt;
+          gp.readerHead.position.addScaledVector(gp.readerVel, dt);
+          gp.readerHead.rotation.x += gp.readerSpin.x * dt;
+          gp.readerHead.rotation.y += gp.readerSpin.y * dt;
+          gp.readerHead.rotation.z += gp.readerSpin.z * dt;
+          if (gp.readerHead.position.y < -2.0) {
+            gp.readerHead.visible = false;
+          }
+        }
+      }
+
       textures.escalatorChevron.offset.y -= delta * 2.2;
       const pulse = 0.55 + Math.sin(elapsed * 8) * 0.2;
       escalatorMat.emissiveIntensity = pulse;
@@ -2038,6 +3128,21 @@ export function buildRunnerWorld(
         doorLeft.position.z = -1.25;
         doorRight.position.z = 1.25;
         trainGroup.position.z = trainStartZ;
+        return;
+      }
+
+      if (mode === 'caught_train') {
+        // Doors stay wide open while player celebrates, walks into vestibule, & waves (0..2.85s),
+        // then slide smoothly shut (2.85..3.45s) before the train pulls out (3.45s+).
+        const closeT = THREE.MathUtils.clamp((finaleTimer - 2.85) / 0.6, 0, 1);
+        const easedClose = closeT * closeT * (3 - 2 * closeT);
+        doorLeft.position.z = THREE.MathUtils.lerp(-1.25, -0.45, easedClose);
+        doorRight.position.z = THREE.MathUtils.lerp(1.25, 0.45, easedClose);
+
+        if (finaleTimer > 3.45) {
+          const moveT = finaleTimer - 3.45;
+          trainGroup.position.z -= (8.5 + moveT * 24) * delta;
+        }
         return;
       }
 
@@ -2069,6 +3174,127 @@ export function buildRunnerWorld(
       doorRight.position.z = 1.25;
       trainGroup.position.z = trainStartZ;
       hazardTrainGroup.visible = false;
+
+      for (const obs of obstacles) {
+        obs.smashed = false;
+      }
+      for (const os of overheadSigns) {
+        os.signHits = 0;
+        os.signRotX = 0;
+        os.signVelX = 0;
+        os.signRotZ = 0;
+        os.signVelZ = 0;
+        os.signRestTilt = 0;
+        os.signPivot.rotation.set(0, 0, 0);
+        os.boardHits = 0;
+        os.boardDetached = false;
+        os.boardRotX = 0;
+        os.boardVelX = 0;
+        os.boardRotZ = 0;
+        os.boardVelZ = 0;
+        os.boardRestTilt = 0;
+        os.lastHitTime = -10;
+        if (os.boardPivot) {
+          os.boardPivot.visible = true;
+          os.boardPivot.position.copy(os.boardBasePos);
+          os.boardPivot.rotation.set(0, 0, 0);
+        }
+      }
+      for (const cl of ceilingLights) {
+        cl.smashed = false;
+        cl.rotX = 0;
+        cl.velX = 0;
+        cl.rotZ = 0;
+        cl.velZ = 0;
+        cl.restTiltZ = 0;
+        cl.mesh.material = lightMat;
+        cl.pivot.rotation.set(0, 0, 0);
+      }
+      for (const op of overheadProps) {
+        op.smashed = false;
+        op.rotX = 0;
+        op.velX = 0;
+        op.rotZ = 0;
+        op.velZ = 0;
+        op.restTiltX = 0;
+        op.restTiltZ = 0;
+        op.pivot.rotation.set(0, 0, 0);
+      }
+      if (subwayPortal) {
+        subwayPortal.smashed = false;
+        subwayPortal.rotX = 0;
+        subwayPortal.velX = 0;
+        subwayPortal.rotZ = 0;
+        subwayPortal.restTiltX = 0;
+        subwayPortal.pivot.rotation.set(0, 0, 0);
+      }
+      for (const pil of destructiblePillars.values()) {
+        pil.smashed = false;
+        pil.age = 0;
+        pil.vel.set(0, 0, 0);
+        pil.spin.set(0, 0, 0);
+        pil.topGroup.visible = true;
+        pil.topGroup.position.set(0, 1.08, 0);
+        pil.topGroup.rotation.set(0, 0, 0);
+      }
+      for (const fl of destructibleFlaps.values()) {
+        fl.smashed = false;
+        fl.vel.set(0, 0, 0);
+        fl.spin.set(0, 0, 0);
+        fl.flap.visible = true;
+        fl.flap.position.copy(fl.basePos);
+        fl.flap.rotation.set(0, 0, 0);
+      }
+      for (const sl of destructibleSlides.values()) {
+        sl.smashed = false;
+        sl.barVel.set(0, 0, 0);
+        sl.barSpin.set(0, 0, 0);
+        sl.leftPost.rotation.set(0, 0, 0);
+        sl.rightPost.rotation.set(0, 0, 0);
+        sl.barGroup.visible = true;
+        sl.barGroup.position.copy(sl.barBasePos);
+        sl.barGroup.rotation.set(0, 0, 0);
+      }
+      for (const b of destructibleBenches.values()) {
+        b.smashed = false;
+        b.seatVel.set(0, 0, 0);
+        b.seatSpin.set(0, 0, 0);
+        b.legsVel.set(0, 0, 0);
+        b.legsSpin.set(0, 0, 0);
+        b.seat.visible = true;
+        b.seat.position.copy(b.seatBasePos);
+        b.seat.rotation.set(0, 0, 0);
+        b.legsGroup.visible = true;
+        b.legsGroup.position.set(0, 0, 0);
+        b.legsGroup.rotation.set(0, 0, 0);
+      }
+      for (const l of destructibleLuggage.values()) {
+        l.smashed = false;
+        l.vel1.set(0, 0, 0);
+        l.vel2.set(0, 0, 0);
+        l.vel3.set(0, 0, 0);
+        l.spin1.set(0, 0, 0);
+        l.spin2.set(0, 0, 0);
+        l.c1.visible = true;
+        l.c1.position.copy(l.c1BasePos);
+        l.c1.rotation.set(0, 0, 0);
+        l.c2.visible = true;
+        l.c2.position.copy(l.c2BasePos);
+        l.c2.rotation.set(0, 0.14, 0);
+        l.strap.visible = true;
+        l.strap.position.copy(l.strapBasePos);
+      }
+      for (const gp of destructibleGatePosts) {
+        gp.smashed = false;
+        gp.bentX = 0;
+        gp.bentZ = 0;
+        gp.chassisGroup.rotation.set(0, 0, 0);
+        gp.readerHead.visible = true;
+        gp.readerHead.position.copy(gp.readerBasePos);
+        gp.readerHead.rotation.set(0, 0, 0);
+        gp.readerVel.set(0, 0, 0);
+        gp.readerSpin.set(0, 0, 0);
+      }
     },
     dispose: () => {
       floorReflector?.dispose();
@@ -2087,6 +3313,8 @@ export function buildRunnerWorld(
       });
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
+      deadLightMat.dispose();
+      if (stairRoofMat !== roofMat) stairRoofMat.dispose();
     },
   };
 }

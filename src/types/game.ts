@@ -786,6 +786,52 @@ export interface DailyChallengeRecord {
 export type QualityPreset = 'auto' | 'low' | 'medium' | 'high';
 export type ResolvedQualityTier = 'low' | 'medium' | 'high';
 
+export type RadioStationId = 'lofi-station' | 'city-pop' | 'festival-drums';
+
+export interface RadioStationInfo {
+  id: RadioStationId;
+  frequency: string;
+  shortName: string;
+  name: string;
+  japaneseName: string;
+  subtitle: string;
+  baseBpm: number;
+  maxBpm: number;
+}
+
+export const RADIO_STATIONS: RadioStationInfo[] = [
+  {
+    id: 'lofi-station',
+    frequency: '88.4 FM',
+    shortName: 'EKI LO-FI',
+    name: 'Eki Midnight Lo-Fi',
+    japaneseName: '駅ローファイ',
+    subtitle: 'Lo-Fi Train Station Beats',
+    baseBpm: 86,
+    maxBpm: 116,
+  },
+  {
+    id: 'city-pop',
+    frequency: '92.8 FM',
+    shortName: 'CITY POP',
+    name: 'Shibuya 1984 City Pop',
+    japaneseName: '渋谷シティポップ',
+    subtitle: 'High-Tempo City Pop',
+    baseBpm: 128,
+    maxBpm: 168,
+  },
+  {
+    id: 'festival-drums',
+    frequency: '104.2 FM',
+    shortName: 'MATSURI',
+    name: 'Matsuri Taiko Rush',
+    japaneseName: '祭り太鼓ラッシュ',
+    subtitle: 'Chaotic Festival Drums',
+    baseBpm: 134,
+    maxBpm: 212,
+  },
+];
+
 export interface GameSettings {
   cameraSensitivity: number; // 0.4 to 1.8
   sfxVolume: number; // 0 to 1
@@ -795,6 +841,7 @@ export interface GameSettings {
   voiceOvers: boolean;
   qualityPreset: QualityPreset;
   showFpsCounter: boolean;
+  radioStation: RadioStationId;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -806,6 +853,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   voiceOvers: true,
   qualityPreset: 'auto',
   showFpsCounter: false,
+  radioStation: 'city-pop',
 };
 
 export interface HighScoreEntry {
@@ -844,6 +892,7 @@ export interface GameOverSummary {
   isSamuraiStage?: boolean;
   isDrunkStage?: boolean;
   isGaijinStage?: boolean;
+  isGoalFinish?: boolean;
   gearBrokenCount?: number;
   armorLostCount?: number;
   deflects?: number;
@@ -904,6 +953,8 @@ export interface HudSnapshot {
   samuraiArmor?: Record<SamuraiArmorPiece, boolean>;
   isDrunkStage?: boolean;
   isGaijinStage?: boolean;
+  isGoalFinale?: boolean;
+  finaleFadeRatio?: number;
   gaijinGear?: Record<GaijinGearPiece, boolean>;
   gaijinRageRatio?: number;
   gaijinWeedRatio?: number;
@@ -966,5 +1017,11 @@ export interface HudSnapshot {
   impactShakePx: number;
   fps?: number;
   activeQualityTier?: ResolvedQualityTier;
+  crowdDensityMultiplier?: number; // 1.0 to 2.35
+  crowdDensityTier?: 'NORMAL' | 'BUSY' | 'CROWDED' | 'RUSH SURGE';
+  crowdDensityRatio?: number; // 0 to 1
+  radioStation?: RadioStationId;
+  radioOnAir?: boolean;
+  radioBpm?: number;
   speechBubbles: NpcBubble[];
 }

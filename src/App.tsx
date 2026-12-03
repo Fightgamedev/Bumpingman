@@ -45,6 +45,7 @@ import {
   SettingsModal,
   TargetGuideModal,
 } from './components/Modals';
+import { SuperFinishGoalModal } from './components/SuperFinishGoalModal';
 import { soundEngine } from './audio/soundEngine';
 
 function makeInitialHud(
@@ -108,6 +109,12 @@ function makeInitialHud(
       crashFlashRatio: 0,
       bumpFlashRatio: 0,
       impactShakePx: 0,
+      crowdDensityMultiplier: 1.0,
+      crowdDensityTier: 'NORMAL',
+      crowdDensityRatio: 0,
+      radioStation: 'city-pop',
+      radioOnAir: false,
+      radioBpm: 128,
       speechBubbles: [],
     };
   }
@@ -181,6 +188,12 @@ function makeInitialHud(
     crashFlashRatio: 0,
     bumpFlashRatio: 0,
     impactShakePx: 0,
+    crowdDensityMultiplier: 1.0,
+    crowdDensityTier: 'NORMAL',
+    crowdDensityRatio: 0,
+    radioStation: 'city-pop',
+    radioOnAir: false,
+    radioBpm: 128,
     speechBubbles: [],
   };
 }
@@ -255,7 +268,7 @@ export default function App() {
           setHud(snapshot);
         },
         onPopup: (popup) => {
-          setPopups((prev) => [...prev.slice(-8), popup]);
+          setPopups((prev) => [...prev.slice(-3), popup]);
         },
         onGameOver: (summary) => {
           if (summary.isDailyChallenge && summary.dailyDateKey) {
@@ -390,6 +403,16 @@ export default function App() {
     setScreen('menu');
   }, []);
 
+  const handleCycleRadio = useCallback(() => {
+    const nextStation =
+      engineRef.current?.cycleRadioStation() ?? soundEngine.cycleRadioStation();
+    setSettings((prev) => {
+      const updated = { ...prev, radioStation: nextStation };
+      saveSettings(updated);
+      return updated;
+    });
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Escape' || e.code === 'KeyP') {
@@ -398,6 +421,8 @@ export default function App() {
         } else if (screen === 'paused' && !activeModal) {
           handleResume();
         }
+      } else if (e.code === 'KeyR' && screen === 'playing' && !activeModal) {
+        handleCycleRadio();
       } else if (
         (e.code === 'Enter' || e.code === 'Space') &&
         screen === 'menu' &&
@@ -409,7 +434,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, activeModal, handlePause, handleResume, handleStartGame]);
+  }, [screen, activeModal, handlePause, handleResume, handleCycleRadio, handleStartGame]);
 
   const handleJoystickMove = useCallback((nx: number, ny: number) => {
     engineRef.current?.setJoystickVector(nx, ny);
@@ -494,9 +519,10 @@ export default function App() {
             hud={hud}
             popups={popups}
             onPause={handlePause}
+            onCycleRadio={handleCycleRadio}
             onSkipIntro={() => engineRef.current?.skipStageIntro()}
           />
-          {!hud.isStageIntro && (
+          {!hud.isStageIntro && !hud.isGoalFinale && (
             <MobileControls
               onJoystickMove={handleJoystickMove}
               onStepLane={handleStepLane}
@@ -516,6 +542,11 @@ export default function App() {
               noAbilities={hud.dailyNoAbilities}
             />
           )}
+          <div
+            aria-hidden="true"
+            style={{ opacity: hud.isGoalFinale ? (hud.finaleFadeRatio ?? 0) : 0 }}
+            className="pointer-events-none fixed inset-0 z-[35] bg-slate-950 transition-opacity duration-150"
+          />
         </>
       )}
 
@@ -537,22 +568,41 @@ export default function App() {
       )}
 
       {screen === 'gameover' && gameOverSummary && (
-        <GameOverModal
-          summary={gameOverSummary}
-          onRetry={() => handleStartGame(gameOverSummary.levelId)}
-          onNextLevel={
-            gameOverSummary.levelId === 'tokyo-station'
-              ? () => handleStartGame('shinjuku-express')
-              : gameOverSummary.levelId === 'shinjuku-express'
-                ? () => handleStartGame('kyoto-samurai')
-                : gameOverSummary.levelId === 'kyoto-samurai'
-                  ? () => handleStartGame('osaka-dotonbori')
-                  : gameOverSummary.levelId === 'osaka-dotonbori'
-                    ? () => handleStartGame('shibuya-crossing')
-                    : undefined
-          }
-          onMainMenu={handleReturnToMenu}
-        />
+        gameOverSummary.outcome === 'caught_train' ? (
+          <SuperFinishGoalModal
+            summary={gameOverSummary}
+            onRetry={() => handleStartGame(gameOverSummary.levelId)}
+            onNextLevel={
+              gameOverSummary.levelId === 'tokyo-station'
+                ? () => handleStartGame('shinjuku-express')
+                : gameOverSummary.levelId === 'shinjuku-express'
+                  ? () => handleStartGame('kyoto-samurai')
+                  : gameOverSummary.levelId === 'kyoto-samurai'
+                    ? () => handleStartGame('osaka-dotonbori')
+                    : gameOverSummary.levelId === 'osaka-dotonbori'
+                      ? () => handleStartGame('shibuya-crossing')
+                      : undefined
+            }
+            onMainMenu={handleReturnToMenu}
+          />
+        ) : (
+          <GameOverModal
+            summary={gameOverSummary}
+            onRetry={() => handleStartGame(gameOverSummary.levelId)}
+            onNextLevel={
+              gameOverSummary.levelId === 'tokyo-station'
+                ? () => handleStartGame('shinjuku-express')
+                : gameOverSummary.levelId === 'shinjuku-express'
+                  ? () => handleStartGame('kyoto-samurai')
+                  : gameOverSummary.levelId === 'kyoto-samurai'
+                    ? () => handleStartGame('osaka-dotonbori')
+                    : gameOverSummary.levelId === 'osaka-dotonbori'
+                      ? () => handleStartGame('shibuya-crossing')
+                      : undefined
+            }
+            onMainMenu={handleReturnToMenu}
+          />
+        )
       )}
 
       {activeModal === 'daily' && (

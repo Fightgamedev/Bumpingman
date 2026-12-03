@@ -8,6 +8,7 @@ import {
   Home,
   Lock,
   Play,
+  Radio,
   RotateCcw,
   Settings,
   ShieldAlert,
@@ -27,6 +28,7 @@ import {
   LevelId,
   NPC_PROFILES,
   QualityPreset,
+  RADIO_STATIONS,
   ResolvedQualityTier,
 } from '../types/game';
 import { haptics } from '../utils/haptics';
@@ -299,6 +301,44 @@ export const SettingsModal: React.FC<{
           }
           className="w-full accent-amber-400 h-2 bg-slate-800 rounded-lg cursor-pointer"
         />
+      </div>
+
+      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+        <div className="mb-2 flex items-center justify-between">
+          <div className="flex items-center gap-1.5 text-sm font-bold">
+            <Radio className="h-4 w-4 text-fuchsia-300" />
+            <span>Tokyo Radio Station</span>
+          </div>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            Press R in-game
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {RADIO_STATIONS.map((st) => {
+            const active = (settings.radioStation ?? 'city-pop') === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => onChange({ ...settings, radioStation: st.id })}
+                className={`cursor-pointer rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                  active
+                    ? 'border-fuchsia-400 bg-fuchsia-950/45 text-white'
+                    : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider">
+                  <span className={active ? 'text-fuchsia-300' : 'text-slate-400'}>
+                    {st.frequency}
+                  </span>
+                  <span className="text-slate-400">{st.baseBpm} BPM</span>
+                </div>
+                <div className="mt-0.5 text-xs font-extrabold">{st.shortName}</div>
+                <div className="text-[10px] text-slate-400 truncate">{st.subtitle}</div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 cursor-pointer">

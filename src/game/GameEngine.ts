@@ -18,16 +18,28 @@ import {
 import {
   buildRunnerWorld,
   LANE_XS,
+  PropDestructionEvent,
   RunnerObstacle,
   RunnerWorldResult,
 } from './runnerWorld';
-import { NpcManager, PairCollisionEvent, RunnerNpc } from './npcSystem';
+import { PropDestructionSystem, PropImpactContext } from './propDestructionSystem';
+import {
+  CrowdDensityTier,
+  NpcManager,
+  PairCollisionEvent,
+  RunnerNpc,
+} from './npcSystem';
 import {
   COMBO_RESET_SECONDS,
   ComboScoringSystem,
   getComboMultiplier,
 } from './npcComboScoring';
 import { createStationTextures, StationTextureSet } from './textures';
+import {
+  ResourceManifestItemResult,
+  ResourceManifestReport,
+  verifyAndRepairTextureSet,
+} from './resourceManifest';
 import {
   DailyChallengeConfig,
   FloatingPopup,
@@ -43,6 +55,7 @@ import {
   NpcBubble,
   PlayerCharacterId,
   QualityPreset,
+  RadioStationId,
   ResolvedQualityTier,
   SamuraiArmorPiece,
 } from '../types/game';
@@ -186,8 +199,10 @@ export class GameEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private textures: StationTextureSet;
+  private resourceManifestReport: ResourceManifestReport | null = null;
   private world: RunnerWorldResult;
   private npcManager: NpcManager;
+  private propDestruction: PropDestructionSystem;
   private bumpingManModel: ArticulatedCharacter;
   private schoolKidModel: ArticulatedCharacter;
   private samuraiModel: ArticulatedCharacter;
@@ -220,6 +235,9 @@ export class GameEngine {
   private mode: 'menu' | 'playing' | 'paused' | 'finale' | 'gameover' = 'menu';
   private finaleOutcome: 'caught_train' | 'missed_train' = 'caught_train';
   private finaleTimer = 0;
+  private finaleDoorsClosedChimed = false;
+  private finaleFadeRatio = 0;
+  private finaleStartPos = new THREE.Vector3();
   private settings: GameSettings;
 
   // Runner Player state
@@ -239,6 +257,7 @@ export class GameEngine {
   private dashCooldown = 0;
   private dashHitSomething = false;
   private slashAnimTimer = 0;
+  private ceilingBonkCooldown = 0;
   private lastKawaiiVoiceAt = 0;
   private lastDangerCryAt = 0;
   private stumbleTimer = 0;
@@ -316,6 +335,7 @@ export class GameEngine {
   private crashFlashTimer = 0;
   private bumpFlashTimer = 0;
   private samuraiSlashFlashTimer = 0;
+  private lastDensityTier: CrowdDensityTier = 'NORMAL';
 
   // Joystick continuous-step helpers
   private joyInput = new THREE.Vector2(0, 0);
@@ -456,8 +476,18 @@ export class GameEngine {
     );
     this.camera.position.copy(this.camPos);
 
-    // Custom Tokyo Station PMREM Environment for crisp realistic reflections on granite, glass, chrome & Shinkansen
-    this.scene.environment = this.createStationEnvironmentTexture();
+    // Custom Tokyo Station PMREM Environment for crisp realistic reflections (falls back safely to null)
+    let envVerified = false;
+    try {
+      const envTex = this.createStationEnvironmentTexture();
+      if (envTex) {
+        this.scene.environment = envTex;
+        envVerified = true;
+      }
+    } catch (err) {
+      console.warn('[ResourceManifest] Environment PMREM fallback active:', err);
+      this.scene.environment = null;
+    }
 
     const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.95);
     this.scene.add(hemi);
@@ -499,12 +529,15 @@ export class GameEngine {
       this.composer.addPass(new OutputPass());
     }
 
-    this.textures = createStationTextures(
-      Math.min(
-        this.renderer.capabilities.getMaxAnisotropy(),
-        this.qualityConfig.maxAnisotropy
-      )
+    const targetAniso = Math.min(
+      this.renderer.capabilities.getMaxAnisotropy(),
+      this.qualityConfig.maxAnisotropy
     );
+    const textureManifestCheck = verifyAndRepairTextureSet(
+      () => createStationTextures(targetAniso),
+      targetAniso
+    );
+    this.textures = textureManifestCheck.textures;
     this.world = buildRunnerWorld(
       this.textures,
       this.isSoftwareGl,
@@ -640,28 +673,102 @@ export class GameEngine {
     }
 
     this.npcManager = new NpcManager(this.scene, this.textures);
+    this.npcManager.setMaxActiveCap(this.qualityConfig.maxActiveNpcs);
     this.npcManager.setGroundHeightProvider((z) => this.world.getGroundY(z));
     this.npcManager.seedMenuPreview(this.world.obstacles);
     this.npcManager.setIndicatorsVisible(settings.showTargetIndicators);
+
+    this.propDestruction = new PropDestructionSystem(this.scene);
+    this.propDestruction.setGroundHeightProvider((z) => this.world.getGroundY(z));
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
 
+    soundEngine.setVolumes(settings.sfxVolume, settings.ambienceVolume);
+    soundEngine.setRadioStation(settings.radioStation ?? 'city-pop', false);
+    this.resourceManifestReport = this.verifyResourceManifest(
+      textureManifestCheck.items,
+      envVerified
+    );
     this.bindInputEvents();
     this.handleResize();
     this.startLoop();
+  }
+
+  public getResourceManifestReport(): ResourceManifestReport | null {
+    return this.resourceManifestReport;
+  }
+
+  private verifyResourceManifest(
+    textureItems: ResourceManifestItemResult[],
+    envVerified: boolean
+  ): ResourceManifestReport {
+    const audioItems = soundEngine.verifyAudioManifest();
+    const envItem: ResourceManifestItemResult = envVerified
+      ? { id: 'env:station_pmrem', category: 'environment', status: 'verified' }
+      : {
+          id: 'env:station_pmrem',
+          category: 'environment',
+          status: 'fallback',
+          detail: 'PMREM environment unavailable; using scene lights fallback',
+        };
+
+    const items = [...textureItems, envItem, ...audioItems];
+    const textureFallbackCount = items.filter(
+      (i) => i.category !== 'audio' && i.status === 'fallback'
+    ).length;
+    const audioSilentFallbackCount = items.filter(
+      (i) => i.category === 'audio' && i.status === 'silent'
+    ).length;
+    const verifiedCount = items.filter((i) => i.status === 'verified').length;
+
+    const report: ResourceManifestReport = {
+      checkedAt: Date.now(),
+      allPrimaryAssetsAvailable:
+        textureFallbackCount === 0 && audioSilentFallbackCount === 0,
+      verifiedCount,
+      textureFallbackCount,
+      audioSilentFallbackCount,
+      items,
+    };
+
+    if (!report.allPrimaryAssetsAvailable) {
+      console.warn(
+        `[ResourceManifest] Verified ${verifiedCount}/${items.length} assets ` +
+          `(texture fallbacks: ${textureFallbackCount}, silent audio fallbacks: ${audioSilentFallbackCount}).`
+      );
+    }
+
+    return report;
   }
 
   public getDetectedQualityTier(): ResolvedQualityTier {
     return this.detectedQualityTier;
   }
 
+  public setRadioStation(station: RadioStationId): void {
+    this.settings = { ...this.settings, radioStation: station };
+    soundEngine.setRadioStation(station, true);
+    this.pushHudSnapshot();
+  }
+
+  public cycleRadioStation(): RadioStationId {
+    const next = soundEngine.cycleRadioStation();
+    this.settings = { ...this.settings, radioStation: next };
+    this.pushHudSnapshot();
+    return next;
+  }
+
   public updateSettings(next: GameSettings): void {
     const qualityChanged = next.qualityPreset !== this.settings.qualityPreset;
     const fpsChanged = next.showFpsCounter !== this.settings.showFpsCounter;
+    const radioChanged = next.radioStation !== this.settings.radioStation;
     this.settings = next;
     soundEngine.setVolumes(next.sfxVolume, next.ambienceVolume);
+    if (radioChanged && next.radioStation) {
+      soundEngine.setRadioStation(next.radioStation, true);
+    }
     haptics.setEnabled(next.haptics);
     voiceOverEngine.setEnabled(next.voiceOvers);
     voiceOverEngine.setVolume(next.sfxVolume);
@@ -670,7 +777,7 @@ export class GameEngine {
     this.npcManager.setIndicatorsVisible(next.showTargetIndicators);
     if (qualityChanged) {
       this.applyQualityPreset(next.qualityPreset);
-    } else if (fpsChanged) {
+    } else if (fpsChanged || radioChanged) {
       this.pushHudSnapshot();
     }
   }
@@ -723,6 +830,7 @@ export class GameEngine {
       showSkylineWindows: cfg.showSkylineWindows,
       showAmbientStreaks: cfg.showAmbientStreaks,
     });
+    this.npcManager.setMaxActiveCap(cfg.maxActiveNpcs);
     this.handleResize();
     this.pushHudSnapshot();
   }
@@ -831,6 +939,7 @@ export class GameEngine {
     this.currentLevel = level;
     this.selectPlayerModel(level.characterId);
     this.npcManager.setGroundHeightProvider((z) => this.world.getGroundY(z));
+    this.propDestruction.setGroundHeightProvider((z) => this.world.getGroundY(z));
     this.npcManager.setLevelRules(level.onlyStaffFoul, level.totalMeters, {
       staffBumpable: level.staffBumpable,
       chikanInstantLose: level.chikanInstantLose,
@@ -915,6 +1024,7 @@ export class GameEngine {
 
     this.selectPlayerModel(daily.characterId);
     this.npcManager.setGroundHeightProvider((z) => this.world.getGroundY(z));
+    this.propDestruction.setGroundHeightProvider((z) => this.world.getGroundY(z));
     this.npcManager.setLevelRules(daily.onlyStaffFoul, daily.totalMeters, {
       isSamuraiStage: daily.characterId === 'samurai',
       isDrunkStage: daily.characterId === 'drunk_salaryman',
@@ -948,6 +1058,7 @@ export class GameEngine {
     voiceOverEngine.stop();
     npcVoiceSfxManager.stop();
     soundEngine.setUrgency(0);
+    soundEngine.setCrowdDensity(1.0, 0);
     soundEngine.startStationAmbience();
 
     this.applyDailySetup(daily);
@@ -960,6 +1071,7 @@ export class GameEngine {
     voiceOverEngine.stop();
     npcVoiceSfxManager.stop();
     soundEngine.setUrgency(0);
+    soundEngine.setCrowdDensity(1.0, 0);
     soundEngine.startStationAmbience();
 
     if (levelId === 'daily-challenge' && this.activeDailyChallenge) {
@@ -975,6 +1087,9 @@ export class GameEngine {
   private initRunState(startingLives: number): void {
     this.mode = 'playing';
     this.finaleTimer = 0;
+    this.finaleDoorsClosedChimed = false;
+    this.finaleFadeRatio = 0;
+    this.playerLaneHalo.visible = true;
     this.comboSystem.reset();
     this.obstaclesDodged = 0;
     this.lives = startingLives;
@@ -1094,6 +1209,7 @@ export class GameEngine {
     this.crashFlashTimer = 0;
     this.bumpFlashTimer = 0;
     this.samuraiSlashFlashTimer = 0;
+    this.lastDensityTier = 'NORMAL';
     this.lateralBank = 0;
     this.impactLight.intensity = 0;
     for (const line of this.speedLines) line.visible = false;
@@ -1105,6 +1221,11 @@ export class GameEngine {
 
     this.playerModel.rig.position.set(0, 0, 0);
     this.playerModel.rig.rotation.set(0, 0, 0);
+    this.playerModel.leftArm.rotation.set(0, 0, 0);
+    this.playerModel.rightArm.rotation.set(0, 0, 0);
+    this.playerModel.leftLeg.rotation.set(0, 0, 0);
+    this.playerModel.rightLeg.rotation.set(0, 0, 0);
+    this.playerModel.root.visible = true;
     this.playerModel.root.position.copy(this.playerPos);
     this.playerModel.root.rotation.y = this.playerYaw;
     this.playerLaneHalo.position.set(this.playerPos.x, 0.028, this.playerPos.z);
@@ -1113,6 +1234,7 @@ export class GameEngine {
     this.camLookAt.set(0, 1.4, -10);
 
     this.world.resetTrain();
+    this.propDestruction.reset();
     this.npcManager.resetForNewRun(this.world.obstacles, this.currentLevel.totalMeters);
     this.npcManager.setIndicatorsVisible(this.settings.showTargetIndicators);
     this.clock.getDelta();
@@ -1173,6 +1295,7 @@ export class GameEngine {
     if (this.mode === 'paused') {
       this.mode = 'playing';
       this.clock.getDelta();
+      soundEngine.unlock();
       soundEngine.startStationAmbience();
     }
   }
@@ -1186,11 +1309,16 @@ export class GameEngine {
     this.drunkShaderIntensity = 0;
     this.gaijinRageTimer = 0;
     this.gaijinWeedTimer = 0;
+    this.ceilingBonkCooldown = 0;
     this.weedShaderIntensity = 0;
     this.trainCrossingAlert = null;
+    this.finaleFadeRatio = 0;
+    this.finaleDoorsClosedChimed = false;
+    this.playerLaneHalo.visible = true;
     this.crashFlashTimer = 0;
     this.bumpFlashTimer = 0;
     this.samuraiSlashFlashTimer = 0;
+    this.lastDensityTier = 'NORMAL';
     if (this.drunkPass) this.drunkPass.enabled = false;
     this.resetVomitParticles();
     this.clearSakePickups();
@@ -1208,6 +1336,7 @@ export class GameEngine {
     this.playerModel.rightLeg.rotation.set(0, 0, 0);
     this.playerModel.root.position.copy(this.playerPos);
     this.world.resetTrain();
+    this.propDestruction.reset();
     this.npcManager.seedMenuPreview(this.world.obstacles, this.currentLevel.totalMeters);
   }
 
@@ -1524,6 +1653,9 @@ export class GameEngine {
       const elapsed = this.clock.elapsedTime;
 
       this.step(delta, elapsed);
+      this.camera.getWorldDirection(_v1);
+      _v2.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
+      soundEngine.updateAudioListener(this.camera.position, _v1, _v2);
       this.updateDrunkPostProcessing(delta, elapsed);
       const useComposer = Boolean(
         this.composer &&
@@ -1560,6 +1692,7 @@ export class GameEngine {
         : 1.0;
 
     this.world.update(this.playerPos.z, elapsed, delta * worldTimeScale);
+    this.propDestruction.update(delta * worldTimeScale);
     this.atmosphereMotes.position.z = this.playerPos.z;
     this.atmosphereMotes.position.y =
       this.world.getGroundY(this.playerPos.z) + Math.sin(elapsed * 0.7) * 0.18;
@@ -1846,6 +1979,9 @@ export class GameEngine {
     const progressRatio = THREE.MathUtils.clamp(distMeters / this.currentLevel.totalMeters, 0, 1);
     const zone = this.world.getZoneAtDistance(distMeters);
 
+    const effectiveComboMultiplier =
+      getComboMultiplier(this.combo) + (this.feverTimer > 0 ? 1 : 0);
+
     const npcState = this.npcManager.update(
       delta * worldTimeScale,
       elapsed,
@@ -1862,9 +1998,32 @@ export class GameEngine {
       (kind) => {
         if (kind === 'shuriken') soundEngine.playShurikenThrow();
         else soundEngine.playPoliceGunshot();
-      }
+      },
+      effectiveComboMultiplier,
+      this.combo
     );
     this.chaserActive = npcState.chaserActive;
+    soundEngine.setCrowdDensity(
+      npcState.density.densityMultiplier,
+      npcState.density.surgeRatio
+    );
+
+    const nextDensityTier = npcState.density.tierLabel;
+    if (nextDensityTier !== this.lastDensityTier) {
+      if (
+        (nextDensityTier === 'CROWDED' &&
+          (this.lastDensityTier === 'NORMAL' || this.lastDensityTier === 'BUSY')) ||
+        nextDensityTier === 'RUSH SURGE'
+      ) {
+        this.emitWorldPopup(
+          this.playerPos,
+          nextDensityTier === 'RUSH SURGE' ? 'RUSH SURGE!!' : 'CROWD SURGE!',
+          `${effectiveComboMultiplier}x Multiplier = Dense Hazards!`,
+          'danger'
+        );
+      }
+      this.lastDensityTier = nextDensityTier;
+    }
 
     this.checkRunnerCollisions(delta);
     if (this.mode === 'playing' && this.currentLevel.isSamuraiStage) {
@@ -2074,10 +2233,39 @@ export class GameEngine {
     // Elevation-aware Ground & Vertical Jump Physics (Shibuya Scramble -> Stairs -> Underground Station)
     const groundY = this.world.getGroundY(this.playerPos.z);
     const groundSlope = this.world.getGroundSlope(this.playerPos.z);
+    if (this.ceilingBonkCooldown > 0) {
+      this.ceilingBonkCooldown = Math.max(0, this.ceilingBonkCooldown - delta);
+    }
 
     if (!this.isGrounded || this.playerVy !== 0) {
       this.playerVy -= 28.5 * delta;
       this.playerPos.y += this.playerVy * delta;
+
+      // Stage 5 Underground Station Ceiling Clamp (prevents Super Jump from clipping through the ceiling!)
+      const ceilingY = isGaijin ? (this.world.getCeilingHeight?.(this.playerPos.z) ?? null) : null;
+      const playerHeadHeight = 2.08;
+      if (ceilingY !== null && this.playerPos.y + playerHeadHeight > ceilingY) {
+        this.playerPos.y = Math.max(groundY, ceilingY - playerHeadHeight);
+        if (this.playerVy > 0) {
+          this.playerVy = -Math.max(3.6, Math.min(7.4, this.playerVy * 0.34));
+          if (this.ceilingBonkCooldown <= 0) {
+            this.ceilingBonkCooldown = 0.28;
+            this.shakeTrauma = Math.min(1.2, this.shakeTrauma + 0.32);
+            this.bumpFlashTimer = 0.14;
+            this.impactLight.color.setHex(0xfacc15);
+            this.impactLight.intensity = 5.5;
+            _v3.set(this.playerPos.x, ceilingY - 0.15, this.playerPos.z);
+            this.npcManager.spawnCrashDebris(_v3, 'sparks');
+            this.propDestruction.spawnDebrisBurst(_v3, 'concrete', 1.15, 0, 8);
+            soundEngine.playPropDestruction3D('stone_crack', _v3, 0.95);
+            soundEngine.playCeilingBonk();
+            haptics.nearMiss('obstacle');
+            _v3.set(this.playerPos.x, this.playerPos.y + 1.85, this.playerPos.z);
+            this.emitWorldPopup(_v3, 'BONK!', 'LOW STATION CEILING!', 'warning');
+          }
+        }
+      }
+
       if (this.playerPos.y <= groundY) {
         this.playerPos.y = groundY;
         this.playerVy = 0;
@@ -2296,6 +2484,25 @@ export class GameEngine {
     }
 
     const isGaijin = Boolean(this.currentLevel.isGaijinStage);
+    const impactCtx = this.getPropImpactContext();
+    const canSmashGatePosts =
+      impactCtx.isGaijin ||
+      impactCtx.isFever ||
+      impactCtx.isDashing ||
+      impactCtx.forwardSpeed >= 12.1 ||
+      (!impactCtx.isGrounded && Math.abs(impactCtx.verticalVelocity) >= 7.5);
+
+    // 0. Destructible Overhead Signs, Departure Boards, Lights, Banners, Vents & Ticket Gate Machines
+    const motionEvents = this.world.processPropMotion(
+      this.playerPos,
+      this.prevPlayerZ,
+      this.playerVy,
+      canSmashGatePosts,
+      impactCtx.isGaijinRaging || impactCtx.isDashing || impactCtx.isFever
+    );
+    for (const ev of motionEvents) {
+      this.applyPropDestructionEvent(ev, impactCtx);
+    }
 
     // 1. Static Track Obstacles (Jumpable, Slideable, Full) with swept-Z & elevation-aware bounds
     const segMinZ = Math.min(this.prevPlayerZ, this.playerPos.z) - 0.28;
@@ -2303,6 +2510,7 @@ export class GameEngine {
     const playerHalfX = 0.28;
 
     for (const obs of this.world.obstacles) {
+      if (obs.smashed) continue;
       // Quick Z culling
       if (obs.maxZ < segMinZ - 2.2) continue;
       if (obs.minZ > segMaxZ + 2.2) {
@@ -2346,6 +2554,17 @@ export class GameEngine {
         continue;
       }
 
+      if (obs.kind === 'slide' && isGaijin && heightOverObs > 2.25) {
+        if (!this.dodgedObsSet.has(obs.id)) {
+          this.dodgedObsSet.add(obs.id);
+          this.obstaclesDodged += 1;
+          this.score += 45;
+          soundEngine.playDodgeBonus();
+          this.emitWorldPopup(this.playerPos, '+45', 'SUPER LEAP!', 'dodge');
+        }
+        continue;
+      }
+
       if (obs.kind === 'slide' && (this.slideTimer > 0 || this.slideGraceTimer > 0)) {
         if (!this.dodgedObsSet.has(obs.id)) {
           this.dodgedObsSet.add(obs.id);
@@ -2357,25 +2576,45 @@ export class GameEngine {
         continue;
       }
 
-      // Stage 5 American Gaijin or Fever Mode auto-smashes safely through obstacles!
-      if (this.feverTimer > 0 || isGaijin) {
+      // High-speed / Jump-force / Dash / Fever / Stage 5 Football hits smash cleanly through destructible props!
+      if (this.propDestruction.canBreakProp(impactCtx, obs.kind)) {
         if (!this.dodgedObsSet.has(obs.id)) {
           this.dodgedObsSet.add(obs.id);
           this.obstaclesDodged += 1;
-          const pts = isGaijin ? 75 : 65;
-          this.score += pts;
-          if (isGaijin) {
-            this.shakeTrauma = Math.min(1.2, this.shakeTrauma + 0.34);
-            this.bumpFlashTimer = 0.14;
-            this.impactLight.color.setHex(0xfacc15);
-            this.impactLight.intensity = 6.0;
+          obs.smashed = true;
+          const impactForce = this.propDestruction.computeImpactForce(impactCtx);
+          const smashEv = this.world.smashPropObstacle(obs.id, this.playerPos, impactForce);
+          if (smashEv) {
+            this.applyPropDestructionEvent(smashEv, impactCtx);
+            continue;
           }
+
+          const fallbackMat =
+            obs.kind === 'full' ? 'concrete' : obs.kind === 'slide' ? 'metal' : 'wood';
+          const fallbackPropKind =
+            obs.kind === 'full' ? 'pillar' : obs.kind === 'slide' ? 'slide_gantry' : 'bench';
+          const res = this.propDestruction.triggerBreak(
+            this.playerPos,
+            fallbackMat,
+            impactCtx,
+            isGaijin ? 75 : 65,
+            0,
+            { propKind: fallbackPropKind }
+          );
+          this.score += res.bonusPoints;
+          this.shakeTrauma = Math.min(1.2, this.shakeTrauma + res.screenShake);
+          if (res.hitstop > 0) {
+            this.hitstopTimer = Math.max(this.hitstopTimer, res.hitstop);
+          }
+          this.bumpFlashTimer = 0.14;
+          this.impactLight.color.setHex(res.flashColor);
+          this.impactLight.intensity = res.flashIntensity;
           this.npcManager.spawnCrashDebris(this.playerPos, 'sparks');
-          soundEngine.playCartoonBump(this.combo, true);
+          haptics.bump(obs.kind === 'full', this.combo, res.impactForce);
           this.emitWorldPopup(
             this.playerPos,
-            `+${pts}!`,
-            isGaijin ? 'GAIJIN SMASH!' : 'FEVER SMASH!',
+            `+${res.bonusPoints}!`,
+            isGaijin ? 'GAIJIN SMASH!' : impactCtx.isFever ? 'FEVER SMASH!' : 'PROP SMASH!',
             'perfect'
           );
         }
@@ -2489,6 +2728,7 @@ export class GameEngine {
         // Valid / Bonus Targets (or ALL NPCs on Stage 5!) -> BUMP!
         if (Math.abs(heightOverNpc) < 1.45) {
           this.executeSuccessfulBump(npc, dx, dz);
+          if (this.mode !== 'playing') return;
         }
       } else {
         // Stage 2 Kawaii Schoolgirl danger cry when approaching Chikan Otoko ahead!
@@ -2521,6 +2761,56 @@ export class GameEngine {
         }
       }
     }
+  }
+
+  private getPropImpactContext(): PropImpactContext {
+    return {
+      forwardSpeed: this.currentForwardSpeed,
+      verticalVelocity: this.playerVy,
+      isGrounded: this.isGrounded,
+      isDashing: this.dashTimer > 0,
+      isFever: this.feverTimer > 0,
+      isGaijin: Boolean(this.currentLevel.isGaijinStage),
+      isGaijinRaging: this.gaijinRageTimer > 0,
+      combo: this.combo,
+    };
+  }
+
+  private applyPropDestructionEvent(
+    ev: PropDestructionEvent,
+    impactCtx: PropImpactContext
+  ): void {
+    const res = this.propDestruction.triggerBreak(
+      ev.pos,
+      ev.materialKind,
+      impactCtx,
+      ev.points,
+      ev.lateralBias ?? 0,
+      { propKind: ev.kind, electric: ev.electric }
+    );
+    this.score += res.bonusPoints;
+    this.bumpFlashTimer = 0.18;
+    _v3.set(ev.pos.x, ev.pos.y, ev.pos.z);
+
+    this.shakeTrauma = Math.min(1.2, this.shakeTrauma + res.screenShake);
+    if (res.hitstop > 0) {
+      this.hitstopTimer = Math.max(this.hitstopTimer, res.hitstop);
+    }
+    this.impactLight.color.setHex(res.flashColor);
+    this.impactLight.intensity = res.flashIntensity;
+    this.npcManager.spawnCrashDebris(_v3, 'sparks');
+
+    if (ev.kind === 'pillar') {
+      haptics.bump(true, this.combo, 2.2);
+    } else if (ev.kind === 'ticket_gate') {
+      haptics.bump(true, this.combo, 1.5);
+    } else if (ev.kind === 'bench' || ev.kind === 'luggage') {
+      haptics.bump(false, this.combo, res.impactForce);
+    } else {
+      haptics.nearMiss('obstacle');
+    }
+
+    this.emitWorldPopup(_v3, `${ev.title} +${res.bonusPoints}`, ev.subtitle, 'perfect');
   }
 
   private handleObstacleStumble(obs: RunnerObstacle): void {
@@ -3336,21 +3626,48 @@ export class GameEngine {
     this.mode = 'finale';
     this.finaleOutcome = outcome;
     this.finaleTimer = 0;
+    this.finaleDoorsClosedChimed = false;
+    this.finaleFadeRatio = 0;
+    this.finaleStartPos.copy(this.playerPos);
+    this.hudSyncTimer = 0;
+
+    this.vomitTimer = 0;
+    this.slideTimer = 0;
+    this.dashTimer = 0;
+    this.stumbleTimer = 0;
+    this.gaijinWeedTimer = 0;
+    this.weedShaderIntensity = 0;
+    this.drunkShaderIntensity = 0;
+    if (this.drunkPass) this.drunkPass.enabled = false;
+    this.trainCrossingAlert = null;
+    this.warningMessage = null;
+    this.warningMessageTimer = 0;
+    for (const line of this.speedLines) line.visible = false;
+
     soundEngine.stopStationAmbience();
     haptics.gameOver(outcome);
 
     if (outcome === 'caught_train') {
-      // Time bonus for catching the express early!
-      const timeBonus = Math.round(this.timeRemaining * 40);
+      const timeBonus = Math.round(Math.max(0, this.timeRemaining) * 40);
       this.score += 500 + timeBonus;
-      this.comboBanner = `BOARDED ${this.currentLevel.trainName}!`;
-      this.comboBannerTimer = 2.4;
-      soundEngine.playTrainHornVictory();
+      this.comboBanner = `GOAL!! CATCHING ${this.currentLevel.trainName}!`;
+      this.comboBannerTimer = 2.85;
+      this.shakeTrauma = 0.8;
+      this.bumpFlashTimer = 0.34;
+      this.impactLight.color.setHex(0xfacc15);
+      this.impactLight.intensity = 9.5;
+      this.playerLaneHalo.visible = false;
+
+      soundEngine.playSuperFinishGoalImpact();
+      this.npcManager.triggerSumoShockwave(this.playerPos, 0xfacc15);
+      this.propDestruction.spawnDebrisBurst(this.playerPos, 'glass_spark', 2.0, 0, 14);
+      _v3.set(this.playerPos.x, this.playerPos.y + 1.8, this.playerPos.z);
+      this.spawnStarburst(_v3);
       this.emitWorldPopup(
-        this.playerPos,
-        `+${500 + timeBonus}!`,
-        'TRAIN CATCH BONUS!',
-        'perfect'
+        _v3,
+        'GOAL!!',
+        `+${500 + timeBonus} CATCH BONUS!`,
+        'sumo'
       );
     } else {
       this.comboBanner = `THE ${this.currentLevel.trainName} DEPARTED!`;
@@ -3362,49 +3679,209 @@ export class GameEngine {
 
   private stepFinale(delta: number, elapsed: number): void {
     this.finaleTimer += delta;
-    this.world.updateFinaleTrain(this.finaleOutcome, this.finaleTimer, delta);
+    const t = this.finaleTimer;
+    this.world.updateFinaleTrain(this.finaleOutcome, t, delta);
     const finaleZ = -this.currentLevel.totalMeters;
     const platformY = this.world.getGroundY(finaleZ);
+    const ceilY = this.world.getCeilingHeight?.(finaleZ) ?? null;
+    const maxCamY = ceilY !== null ? ceilY - 0.7 : 99;
+
+    this.bumpFlashTimer = Math.max(0, this.bumpFlashTimer - delta);
+    this.crashFlashTimer = Math.max(0, this.crashFlashTimer - delta);
+    this.shakeTrauma = Math.max(0, this.shakeTrauma - delta * 1.4);
+    this.impactLight.intensity = THREE.MathUtils.damp(this.impactLight.intensity, 1.4, 5, delta);
+
+    const distMeters = Math.min(this.currentLevel.totalMeters, Math.max(0, -this.playerPos.z));
+    const progressRatio = THREE.MathUtils.clamp(distMeters / this.currentLevel.totalMeters, 0, 1);
+    const zone = this.world.getZoneAtDistance(distMeters);
+    this.npcManager.update(
+      delta,
+      elapsed,
+      this.playerPos,
+      zone.id,
+      progressRatio,
+      this.world.obstacles,
+      false,
+      false,
+      () => {},
+      this.handleNpcPairCollision
+    );
 
     if (this.finaleOutcome === 'caught_train') {
-      // Leap onto platform boarding portal (x = 7.6, z = -totalMeters)
-      if (this.finaleTimer < 0.75) {
-        const t = this.finaleTimer / 0.75;
-        this.playerPos.x = THREE.MathUtils.lerp(this.playerPos.x, 7.6, delta * 7);
-        this.playerPos.z = THREE.MathUtils.lerp(this.playerPos.z, finaleZ, delta * 7);
-        this.playerPos.y = platformY + Math.sin(t * Math.PI) * 1.4;
-        this.playerModel.root.position.copy(this.playerPos);
-        this.playerModel.root.rotation.y = Math.PI * 0.5;
-      } else {
-        // Inside train departing smoothly
-        this.playerModel.root.visible = false;
-      }
-      // Dramatic platform camera panning to watch express train depart!
-      _v1.set(2.2, platformY + 3.6, finaleZ + 11);
-      this.camera.position.lerp(_v1, 1 - Math.exp(-5 * delta));
-      _v2.set(7.5, platformY + 1.8, finaleZ - 4 - Math.max(0, this.finaleTimer - 0.6) * 14);
-      this.camera.lookAt(_v2);
-    } else {
-      // Missed train: player slumps in disbelief while train leaves platform in the distance!
-      this.playerModel.rig.position.y = THREE.MathUtils.damp(
-        this.playerModel.rig.position.y,
-        -0.45,
-        8,
-        delta
-      );
-      this.playerModel.rig.rotation.x = THREE.MathUtils.damp(
-        this.playerModel.rig.rotation.x,
-        0.55 + Math.sin(elapsed * 8) * 0.05,
-        8,
-        delta
-      );
-      this.playerModel.root.position.copy(this.playerPos);
+      const targetYawWave = -0.96; // faces directly toward 3/4 platform camera
 
-      _v1.set(this.playerPos.x + 2.6, this.playerPos.y + 2.5, this.playerPos.z + 4.8);
-      this.camera.position.lerp(_v1, 1 - Math.exp(-5 * delta));
-      _v2.set(this.playerPos.x + 1.2, this.playerPos.y + 1.1, this.playerPos.z - 8);
-      this.camera.lookAt(_v2);
+      if (t < 1.15) {
+        // Beat 1: Platform GOAL! celebration jump & V-pose
+        const approachT = Math.min(1, t / 0.65);
+        const easeApproach = 1 - Math.pow(1 - approachT, 3);
+        this.playerPos.x = THREE.MathUtils.lerp(this.finaleStartPos.x, 5.05, easeApproach);
+        this.playerPos.z = THREE.MathUtils.lerp(this.finaleStartPos.z, finaleZ, easeApproach);
+        const rawHop =
+          t < 0.85
+            ? Math.sin((t / 0.85) * Math.PI) * 1.45
+            : Math.abs(Math.sin(elapsed * 10)) * 0.08;
+        const rawY = platformY + rawHop;
+        this.playerPos.y =
+          ceilY !== null ? Math.min(rawY, Math.max(platformY, ceilY - 2.15)) : rawY;
+
+        this.playerModel.root.visible = true;
+        this.playerModel.root.rotation.y = THREE.MathUtils.lerp(
+          this.playerYaw,
+          -0.62,
+          Math.min(1, t / 0.38)
+        );
+        this.playerModel.rig.position.y = 0.04;
+        this.playerModel.rig.rotation.set(-0.14, 0, 0);
+        this.playerModel.leftArm.rotation.set(-2.78 + Math.sin(elapsed * 14) * 0.12, 0, 0.42);
+        this.playerModel.rightArm.rotation.set(-2.78 - Math.sin(elapsed * 14) * 0.12, 0, -0.42);
+        this.playerModel.leftLeg.rotation.x = t < 0.85 ? -0.3 : 0.1;
+        this.playerModel.rightLeg.rotation.x = t < 0.85 ? 0.3 : -0.1;
+
+        _v1.set(1.2, Math.min(platformY + 2.35, maxCamY), finaleZ + 5.8);
+        _v2.set(6.3, platformY + 1.35, finaleZ);
+        this.camPos.lerp(_v1, 1 - Math.exp(-7 * delta));
+        this.camLookAt.lerp(_v2, 1 - Math.exp(-9 * delta));
+      } else if (t < 1.95) {
+        // Beat 2: Walk cleanly across boarding sill into the open train vestibule
+        const walkT = THREE.MathUtils.clamp((t - 1.15) / 0.8, 0, 1);
+        const smoothWalk = walkT * walkT * (3 - 2 * walkT);
+        this.playerPos.x = THREE.MathUtils.lerp(5.05, 7.85, smoothWalk);
+        this.playerPos.z = finaleZ;
+        this.playerPos.y = platformY + Math.abs(Math.sin(walkT * Math.PI * 4)) * 0.06;
+
+        this.playerModel.root.rotation.y = THREE.MathUtils.lerp(
+          -0.62,
+          Math.PI * 0.5,
+          Math.min(1, (t - 1.15) / 0.25)
+        );
+        const stride = Math.sin(walkT * Math.PI * 6) * 0.68;
+        this.playerModel.rig.position.y = 0;
+        this.playerModel.rig.rotation.set(0.1, 0, 0);
+        this.playerModel.leftLeg.rotation.x = stride;
+        this.playerModel.rightLeg.rotation.x = -stride;
+        this.playerModel.leftArm.rotation.set(-stride * 0.75, 0, 0.12);
+        this.playerModel.rightArm.rotation.set(stride * 0.75, 0, -0.12);
+
+        _v1.set(1.6, Math.min(platformY + 2.1, maxCamY), finaleZ + 4.9);
+        _v2.set(7.4, platformY + 1.35, finaleZ);
+        this.camPos.lerp(_v1, 1 - Math.exp(-6.5 * delta));
+        this.camLookAt.lerp(_v2, 1 - Math.exp(-8 * delta));
+      } else if (t < 2.85) {
+        // Beat 3: Turn inside train vestibule & wave cheerfully at camera
+        this.playerPos.set(7.85, platformY, finaleZ);
+        const turnT = THREE.MathUtils.clamp((t - 1.95) / 0.3, 0, 1);
+        this.playerModel.root.rotation.y = THREE.MathUtils.lerp(
+          Math.PI * 0.5,
+          targetYawWave,
+          turnT
+        );
+        this.playerModel.rig.position.y = Math.abs(Math.sin(elapsed * 7.5)) * 0.035;
+        this.playerModel.rig.rotation.set(0, 0, 0);
+        this.playerModel.leftLeg.rotation.x = 0;
+        this.playerModel.rightLeg.rotation.x = 0;
+        this.playerModel.leftArm.rotation.set(-0.18, 0, 0.2);
+        this.playerModel.rightArm.rotation.set(-2.55, 0, -0.5 + Math.sin(elapsed * 14) * 0.44);
+
+        _v1.set(2.0, Math.min(platformY + 1.85, maxCamY), finaleZ + 4.1);
+        _v2.set(7.65, platformY + 1.4, finaleZ);
+        this.camPos.lerp(_v1, 1 - Math.exp(-6 * delta));
+        this.camLookAt.lerp(_v2, 1 - Math.exp(-8 * delta));
+      } else if (t < 3.45) {
+        // Beat 4: Doors close smoothly right in front of the waving character
+        if (!this.finaleDoorsClosedChimed) {
+          this.finaleDoorsClosedChimed = true;
+          soundEngine.playTicketGateBeep();
+          soundEngine.playTrainHornVictory();
+          this.comboBanner = `DOORS CLOSING — ${this.currentLevel.trainName}!`;
+          this.comboBannerTimer = 1.6;
+        }
+        this.playerPos.set(7.85, platformY, finaleZ);
+        this.playerModel.root.rotation.y = targetYawWave;
+        this.playerModel.rig.position.y = 0;
+        this.playerModel.rig.rotation.set(0, 0, 0);
+        this.playerModel.leftLeg.rotation.x = 0;
+        this.playerModel.rightLeg.rotation.x = 0;
+        this.playerModel.leftArm.rotation.set(-0.15, 0, 0.18);
+        this.playerModel.rightArm.rotation.set(-2.52, 0, -0.45 + Math.sin(elapsed * 12) * 0.32);
+
+        _v1.set(1.9, Math.min(platformY + 1.88, maxCamY), finaleZ + 4.35);
+        _v2.set(7.65, platformY + 1.4, finaleZ);
+        this.camPos.lerp(_v1, 1 - Math.exp(-5 * delta));
+        this.camLookAt.lerp(_v2, 1 - Math.exp(-8 * delta));
+      } else {
+        // Beat 5: Train pulls out, camera pulls back along platform, screen fades to dark
+        const moveT = t - 3.45;
+        this.playerPos.z -= (8.5 + moveT * 24) * delta;
+        this.playerPos.y = platformY;
+        this.playerModel.root.rotation.y = targetYawWave;
+        this.playerModel.rig.position.y = 0;
+        this.playerModel.rig.rotation.set(0, 0, 0);
+        this.playerModel.leftLeg.rotation.x = 0;
+        this.playerModel.rightLeg.rotation.x = 0;
+        this.playerModel.leftArm.rotation.set(-0.15, 0, 0.18);
+        this.playerModel.rightArm.rotation.set(-2.45, 0, -0.42 + Math.sin(elapsed * 10) * 0.25);
+
+        const pullT = THREE.MathUtils.clamp(moveT / 0.85, 0, 1);
+        const easePull = pullT * pullT * (3 - 2 * pullT);
+        _v1.set(
+          THREE.MathUtils.lerp(1.9, -2.2, easePull),
+          Math.min(platformY + THREE.MathUtils.lerp(1.88, 4.4, easePull), maxCamY),
+          finaleZ + THREE.MathUtils.lerp(4.35, 14.8, easePull)
+        );
+        _v2.set(
+          THREE.MathUtils.lerp(7.65, 8.2, easePull),
+          platformY + 1.65,
+          finaleZ - easePull * 9.0
+        );
+        this.camPos.lerp(_v1, 1 - Math.exp(-5.5 * delta));
+        this.camLookAt.lerp(_v2, 1 - Math.exp(-6.5 * delta));
+
+        this.finaleFadeRatio = THREE.MathUtils.clamp((t - 3.55) / 0.72, 0, 1);
+      }
+
+      this.playerModel.root.position.copy(this.playerPos);
+      this.impactLight.position.set(this.playerPos.x, this.playerPos.y + 1.5, this.playerPos.z);
+
+      const shakeSq = this.shakeTrauma * this.shakeTrauma;
+      this.camera.position.copy(this.camPos);
+      if (shakeSq > 0.002) {
+        const shakeT = elapsed * 46;
+        this.camera.position.x += Math.sin(shakeT * 1.1) * 0.26 * shakeSq;
+        this.camera.position.y += Math.cos(shakeT * 1.4) * 0.2 * shakeSq;
+      }
+      this.camera.lookAt(this.camLookAt);
+
+      this.hudSyncTimer += delta;
+      if (this.hudSyncTimer >= 0.03) {
+        this.hudSyncTimer = 0;
+        this.pushHudSnapshot();
+      }
+
+      if (t >= 4.35) {
+        this.finishFinale();
+      }
+      return;
     }
+
+    // Missed train: player slumps in disbelief while train leaves platform in the distance!
+    this.playerModel.rig.position.y = THREE.MathUtils.damp(
+      this.playerModel.rig.position.y,
+      -0.45,
+      8,
+      delta
+    );
+    this.playerModel.rig.rotation.x = THREE.MathUtils.damp(
+      this.playerModel.rig.rotation.x,
+      0.55 + Math.sin(elapsed * 8) * 0.05,
+      8,
+      delta
+    );
+    this.playerModel.root.position.copy(this.playerPos);
+
+    _v1.set(this.playerPos.x + 2.6, this.playerPos.y + 2.5, this.playerPos.z + 4.8);
+    this.camera.position.lerp(_v1, 1 - Math.exp(-5 * delta));
+    _v2.set(this.playerPos.x + 1.2, this.playerPos.y + 1.1, this.playerPos.z - 8);
+    this.camera.lookAt(_v2);
 
     if (this.finaleTimer >= 2.25) {
       this.playerModel.root.visible = true;
@@ -3442,6 +3919,17 @@ export class GameEngine {
 
   private finishFinale(): void {
     this.mode = 'gameover';
+    this.finaleFadeRatio = 0;
+    this.playerLaneHalo.visible = true;
+    this.playerModel.root.visible = true;
+    this.playerModel.rig.position.set(0, 0, 0);
+    this.playerModel.rig.rotation.set(0, 0, 0);
+    this.playerModel.leftArm.rotation.set(0, 0, 0);
+    this.playerModel.rightArm.rotation.set(0, 0, 0);
+    this.playerModel.leftLeg.rotation.set(0, 0, 0);
+    this.playerModel.rightLeg.rotation.set(0, 0, 0);
+    this.playerModel.root.rotation.y = Math.PI;
+
     const prevBest = this.callbacks.getBestScore();
     const best = Math.max(this.score, prevBest);
     const total = this.currentLevel.totalMeters;
@@ -3465,6 +3953,7 @@ export class GameEngine {
         isSamuraiStage: this.currentLevel.isSamuraiStage,
         isDrunkStage: this.currentLevel.isDrunkStage,
         isGaijinStage: this.currentLevel.isGaijinStage,
+        isGoalFinish: true,
         gearBrokenCount: this.gearBrokenCount,
         armorLostCount: this.samuraiArmorLostCount,
         deflects: this.samuraiDeflects,
@@ -3491,14 +3980,14 @@ export class GameEngine {
         outcome: 'caught_train',
         headline: daily
           ? dailyCompleted
-            ? 'DAILY CHALLENGE CLEARED!'
-            : 'TRAIN CAUGHT · QUOTA MISSED'
-          : `CAUGHT THE ${this.currentLevel.trainName}!`,
+            ? 'GOAL! DAILY CLEARED!'
+            : 'GOAL! TRAIN CAUGHT'
+          : 'GOAL!',
         reason: daily
           ? dailyCompleted
             ? `Mission complete on ${daily.stationShortName}! Constraint (${daily.constraintLabel}) & goal (${dailyEval.progress}) cleared with ${this.timeRemaining.toFixed(1)}s left.`
             : `You caught the ${this.currentLevel.trainName}, but finished at ${dailyEval.progress} (needed ${daily.objectiveLabel}). Try again before the 24h reset!`
-          : `You blasted through ${this.currentLevel.stationShortName} with ${this.timeRemaining.toFixed(1)}s to spare and leaped aboard at ${this.currentLevel.platformLabel}!`,
+          : `You blasted through ${this.currentLevel.stationShortName} and hopped aboard the ${this.currentLevel.trainName} at ${this.currentLevel.platformLabel} with ${this.timeRemaining.toFixed(1)}s left!`,
       });
     } else {
       this.callbacks.onGameOver({
@@ -4152,7 +4641,12 @@ export class GameEngine {
     const groundSlope = this.world.getGroundSlope(this.playerPos.z);
     const jumpLift = Math.max(0, this.playerPos.y - groundY);
     const followDist = 5.6;
-    const followHeight = groundY + 3.55 + jumpLift * 0.4;
+    const rawFollowHeight = groundY + 3.55 + jumpLift * 0.4;
+    const camCeil = this.currentLevel.isGaijinStage
+      ? (this.world.getCeilingHeight?.(this.playerPos.z) ?? null)
+      : null;
+    const followHeight =
+      camCeil !== null ? Math.min(rawFollowHeight, camCeil - 0.65) : rawFollowHeight;
 
     _v1.set(
       this.playerPos.x * 0.72,
@@ -4327,6 +4821,8 @@ export class GameEngine {
       samuraiArmor: this.currentLevel.isSamuraiStage ? { ...this.samuraiArmorState } : undefined,
       isDrunkStage: isDrunk,
       isGaijinStage: isGaijin,
+      isGoalFinale: this.mode === 'finale' && this.finaleOutcome === 'caught_train',
+      finaleFadeRatio: this.mode === 'finale' ? this.finaleFadeRatio : 0,
       gaijinGear: isGaijin ? { ...this.gaijinGearState } : undefined,
       gaijinRageRatio: isGaijin ? THREE.MathUtils.clamp(this.gaijinRageTimer / 6.5, 0, 1) : 0,
       gaijinWeedRatio: isGaijin ? THREE.MathUtils.clamp(this.gaijinWeedTimer / 7.5, 0, 1) : 0,
@@ -4389,11 +4885,13 @@ export class GameEngine {
       feverTimerRatio: this.feverTimer > 0 ? this.feverTimer / 3.4 : 0,
       shieldActive: this.shieldActive,
       activePerkLabel:
-        isGaijin && this.gaijinWeedTimer > 0
-          ? 'HERB HAZE! SLOW-MO + SUPER JUMP'
-          : isGaijin && this.gaijinRageTimer > 0
-            ? 'RAGE SPEED BOOST! UNSTOPPABLE'
-            : activePerkLabel,
+        this.mode === 'finale' && this.finaleOutcome === 'caught_train'
+          ? 'GOAL!! BOARDING TRAIN!'
+          : isGaijin && this.gaijinWeedTimer > 0
+            ? 'HERB HAZE! SLOW-MO + SUPER JUMP'
+            : isGaijin && this.gaijinRageTimer > 0
+              ? 'RAGE SPEED BOOST! UNSTOPPABLE'
+              : activePerkLabel,
       crashFlashRatio: THREE.MathUtils.clamp(this.crashFlashTimer / 0.5, 0, 1),
       bumpFlashRatio: THREE.MathUtils.clamp(this.bumpFlashTimer / 0.3, 0, 1),
       samuraiSlashFlashRatio:
@@ -4403,6 +4901,14 @@ export class GameEngine {
       impactShakePx: Math.round(this.shakeTrauma * this.shakeTrauma * 10),
       fps: this.settings.showFpsCounter ? this.currentFps : undefined,
       activeQualityTier: this.qualityConfig.tier,
+      crowdDensityMultiplier: Number(
+        this.npcManager.getDensitySnapshot().densityMultiplier.toFixed(2)
+      ),
+      crowdDensityTier: this.npcManager.getDensitySnapshot().tierLabel,
+      crowdDensityRatio: this.npcManager.getDensitySnapshot().surgeRatio,
+      radioStation: soundEngine.getRadioStation(),
+      radioOnAir: soundEngine.isRadioOnAir(),
+      radioBpm: soundEngine.getCurrentMusicBpm(),
       speechBubbles,
     });
   }
@@ -4424,6 +4930,7 @@ export class GameEngine {
     this.vomitGeo.dispose();
     this.vomitMat.dispose();
     this.world.dispose();
+    this.propDestruction.dispose();
     this.npcManager.dispose();
     this.textures.dispose();
     this.speedLineGeo.dispose();
@@ -4514,41 +5021,45 @@ export class GameEngine {
     }
   }
 
-  private createStationEnvironmentTexture(): THREE.Texture {
+  private createStationEnvironmentTexture(): THREE.Texture | null {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envScene = new THREE.Scene();
     envScene.background = new THREE.Color(0x0f172a);
 
     const disposables: Array<{ dispose: () => void }> = [];
-    const addPanel = (
-      w: number,
-      h: number,
-      pos: [number, number, number],
-      rot: [number, number, number],
-      color: number
-    ) => {
-      const geo = new THREE.PlaneGeometry(w, h);
-      const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(pos[0], pos[1], pos[2]);
-      mesh.rotation.set(rot[0], rot[1], rot[2]);
-      envScene.add(mesh);
-      disposables.push(geo, mat);
-    };
+    try {
+      const addPanel = (
+        w: number,
+        h: number,
+        pos: [number, number, number],
+        rot: [number, number, number],
+        color: number
+      ) => {
+        const geo = new THREE.PlaneGeometry(w, h);
+        const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        mesh.rotation.set(rot[0], rot[1], rot[2]);
+        envScene.add(mesh);
+        disposables.push(geo, mat);
+      };
 
-    // Overhead cool-white station fluorescent/LED strips
-    addPanel(2.4, 24, [-4.2, 8.5, 0], [Math.PI / 2, 0, 0], 0xe0f2fe);
-    addPanel(2.4, 24, [0, 8.5, 0], [Math.PI / 2, 0, 0], 0xffffff);
-    addPanel(2.4, 24, [4.2, 8.5, 0], [Math.PI / 2, 0, 0], 0xe0f2fe);
-    // Warm Tokyo ramen/kiosk side bounce & twilight cyan horizon strip
-    addPanel(22, 2.2, [-10, 2.5, 0], [0, Math.PI / 2, 0], 0xfdba74);
-    addPanel(22, 2.2, [10, 2.5, 0], [0, -Math.PI / 2, 0], 0x7dd3fc);
-    // Ground dark slate bounce
-    addPanel(22, 22, [0, -2, 0], [-Math.PI / 2, 0, 0], 0x1e293b);
+      // Overhead cool-white station fluorescent/LED strips
+      addPanel(2.4, 24, [-4.2, 8.5, 0], [Math.PI / 2, 0, 0], 0xe0f2fe);
+      addPanel(2.4, 24, [0, 8.5, 0], [Math.PI / 2, 0, 0], 0xffffff);
+      addPanel(2.4, 24, [4.2, 8.5, 0], [Math.PI / 2, 0, 0], 0xe0f2fe);
+      // Warm Tokyo ramen/kiosk side bounce & twilight cyan horizon strip
+      addPanel(22, 2.2, [-10, 2.5, 0], [0, Math.PI / 2, 0], 0xfdba74);
+      addPanel(22, 2.2, [10, 2.5, 0], [0, -Math.PI / 2, 0], 0x7dd3fc);
+      // Ground dark slate bounce
+      addPanel(22, 22, [0, -2, 0], [-Math.PI / 2, 0, 0], 0x1e293b);
 
-    const envTex = pmrem.fromScene(envScene, 0.04).texture;
-    disposables.forEach((d) => d.dispose());
-    pmrem.dispose();
-    return envTex;
+      return pmrem.fromScene(envScene, 0.04).texture;
+    } catch {
+      return null;
+    } finally {
+      disposables.forEach((d) => d.dispose());
+      pmrem.dispose();
+    }
   }
 }

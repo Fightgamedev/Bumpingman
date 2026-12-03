@@ -16,6 +16,7 @@ export interface QualityProfileConfig {
   maxSpeedLines: number;
   showSkylineWindows: boolean;
   showAmbientStreaks: boolean;
+  maxActiveNpcs: number;
 }
 
 export function detectHardwareTier(
@@ -100,6 +101,7 @@ export function getQualityProfileConfig(
       maxSpeedLines: 8,
       showSkylineWindows: false,
       showAmbientStreaks: false,
+      maxActiveNpcs: 36,
     };
   }
   if (tier === 'medium') {
@@ -119,6 +121,7 @@ export function getQualityProfileConfig(
       maxSpeedLines: 12,
       showSkylineWindows: true,
       showAmbientStreaks: true,
+      maxActiveNpcs: 46,
     };
   }
   return {
@@ -137,5 +140,6 @@ export function getQualityProfileConfig(
     maxSpeedLines: 16,
     showSkylineWindows: true,
     showAmbientStreaks: true,
+    maxActiveNpcs: 54,
   };
 }

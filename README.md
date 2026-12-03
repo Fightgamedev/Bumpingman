@@ -194,6 +194,7 @@ bumping-man/
 │   │   ├── npcAi.ts            # Lane-weaving, ninja darts, security chaser AI
 │   │   ├── npcPhysics.ts       # Mass-based impulse, bowling chains & camera trauma
 │   │   ├── npcAnimation.ts     # Procedural limb gait, slices & ragdoll tumbles
+│   │   ├── npcDensity.ts       # Combo-multiplier dynamic crowd & risk scaling
 │   │   ├── npcComboScoring.ts  # 4.8s combo window, hitToken dedup & fever charge
 │   │   ├── npcConfig.ts        # 6 physics classes & stage-aware legality rules
 │   │   ├── npcDialogue.ts      # Contextual Japanese/English speech bubbles
