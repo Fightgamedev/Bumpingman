@@ -34,6 +34,12 @@ function selectPriorityAlert(hud: HudSnapshot): PriorityAlert | null {
       tone: 'milestone',
     };
   }
+  if (hud.fumbleActive) {
+    return {
+      text: 'FUMBLE!! GRAB THE BOUNCING FOOTBALL!',
+      tone: 'critical',
+    };
+  }
   if (hud.trainCrossingAlert) {
     return {
       text: 'TRAIN CROSSING AHEAD — TIME IT OR JUMP',
@@ -183,7 +189,7 @@ function getContextBarState(hud: HudSnapshot): {
           ? 'from-amber-500 via-orange-400 to-yellow-300'
           : hud.isGaijinStage
             ? 'from-red-600 via-amber-400 to-yellow-300'
-            : 'from-emerald-400 via-sky-400 to-amber-300',
+            : 'from-cyan-400 via-sky-300 to-emerald-400',
     subBarRatio: hud.isDrunkStage && typeof hud.sakeMeter === 'number' ? hud.sakeMeter / 100 : null,
     subBarClass: 'bg-amber-300',
   };
@@ -194,9 +200,10 @@ const ContextProgressBar: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
   const progressPct = Math.min(100, Math.max(0, Math.round(hud.progressRatio * 100)));
 
   return (
-    <div className="w-full rounded-xl border border-white/12 bg-slate-950/65 px-2.5 py-1.5 backdrop-blur-sm shadow-sm">
-      <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-bold tracking-wide leading-none mb-1">
-        <span className={`truncate uppercase ${ctx.labelTone}`}>{ctx.label}</span>
+    <div className="w-full flex flex-col items-center">
+      <div className="w-full rounded-xl border border-white/15 bg-slate-950/84 px-3 py-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
+        <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-bold tracking-wide leading-none mb-1">
+          <span className={`truncate uppercase ${ctx.labelTone}`}>{ctx.label}</span>
 
         <div className="flex items-center gap-2 shrink-0 tabular-nums text-slate-200">
           {hud.isSamuraiStage && hud.samuraiArmor && (
@@ -220,6 +227,21 @@ const ContextProgressBar: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
                   {code}
                 </span>
               ))}
+            </span>
+          )}
+
+          {hud.characterId === 'school_kid' && hud.stage2OutfitLabel && (
+            <span
+              className={
+                (hud.stage2ItemsLeft ?? 0) === 0
+                  ? 'text-pink-300 font-extrabold uppercase'
+                  : (hud.stage2ItemsLeft ?? 5) <= 2
+                    ? 'text-sky-300 font-extrabold uppercase'
+                    : 'text-fuchsia-200 uppercase'
+              }
+            >
+              {hud.stage2OutfitLabel}
+              {(hud.stage2ItemsLeft ?? 0) > 0 ? ` (${hud.stage2ItemsLeft}/5)` : ''}
             </span>
           )}
 
@@ -276,18 +298,34 @@ const ContextProgressBar: React.FC<{ hud: HudSnapshot }> = ({ hud }) => {
         </div>
       </div>
 
-      <div className="relative h-2 sm:h-2.5 w-full overflow-hidden rounded-full bg-slate-900/90">
-        <div
-          className={`h-full bg-gradient-to-r transition-all duration-100 ${ctx.fillClass}`}
-          style={{ width: `${progressPct}%` }}
-        />
-        {ctx.subBarRatio !== null && (
+        <div className="relative h-2 sm:h-2.5 w-full overflow-hidden rounded-full bg-slate-900/95 border border-white/10">
           <div
-            className={`absolute bottom-0 left-0 h-[2px] transition-all duration-100 ${ctx.subBarClass}`}
-            style={{ width: `${Math.round(Math.min(1, Math.max(0, ctx.subBarRatio)) * 100)}%` }}
+            className={`h-full bg-gradient-to-r transition-all duration-100 ${ctx.fillClass}`}
+            style={{ width: `${progressPct}%` }}
           />
-        )}
+          {ctx.subBarRatio !== null && (
+            <div
+              className={`absolute bottom-0 left-0 h-[2px] transition-all duration-100 ${ctx.subBarClass}`}
+              style={{ width: `${Math.round(Math.min(1, Math.max(0, ctx.subBarRatio)) * 100)}%` }}
+            />
+          )}
+        </div>
       </div>
+      {/* Curved glowing emerald bottom accent arc */}
+      <svg
+        viewBox="0 0 320 12"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+        className="pointer-events-none -mt-0.5 h-2.5 w-[97%] drop-shadow-[0_0_6px_rgba(16,185,129,0.9)]"
+      >
+        <path
+          d="M 6 10 Q 160 1 314 10"
+          fill="none"
+          stroke="#10b981"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+        />
+      </svg>
     </div>
   );
 };
@@ -390,21 +428,21 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
         <div className="flex items-start justify-between gap-2 sm:gap-4">
           {/* Top-Left: Score, Combo/Multiplier + Decay Bar, Lives */}
           <div className="flex flex-col items-start min-w-0">
-            <div className="font-arcade text-2xl sm:text-3xl leading-none text-yellow-300 arcade-stroke tabular-nums">
+            <div className="font-arcade italic text-3xl sm:text-4xl leading-none text-amber-300 arcade-stroke tabular-nums">
               {hud.score.toLocaleString()}
             </div>
 
             <div className="mt-0.5 flex items-center gap-2">
               <span
-                className={`font-arcade text-base sm:text-xl leading-none arcade-stroke-sm tabular-nums whitespace-nowrap ${
+                className={`font-arcade italic text-base sm:text-xl leading-none arcade-stroke-sm tabular-nums whitespace-nowrap ${
                   hud.combo >= 5
                     ? 'text-yellow-300'
                     : hud.combo > 1
                       ? 'text-fuchsia-300'
-                      : 'text-slate-200'
+                      : 'text-white'
                 }`}
               >
-                {hud.combo > 0 ? `${hud.combo} HIT · x${hud.multiplier}` : 'x1'}
+                {hud.combo > 0 ? `${hud.combo} HIT · X${hud.multiplier}` : 'X1'}
               </span>
 
               {hud.isGaijinStage ? (
@@ -422,8 +460,8 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
                           key={i}
                           className={`h-3.5 w-3.5 sm:h-4 sm:w-4 drop-shadow-[0_1px_0_#0f172a] ${
                             filled
-                              ? 'fill-rose-500 text-rose-200'
-                              : 'fill-slate-900/70 text-slate-500'
+                              ? 'fill-pink-500 text-pink-200'
+                              : 'fill-slate-900/75 text-slate-500'
                           }`}
                         />
                       );
@@ -472,19 +510,19 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
                   }}
                   title={`Radio: ${station.name} (${station.subtitle}) — Tap or press R to switch station`}
                   aria-label={`Radio Station ${station.frequency} ${station.name}. ${isOnAir ? 'On Air' : 'Off Air'}. Tap to switch station.`}
-                  className={`pointer-events-auto mt-1.5 inline-flex max-w-full cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border bg-slate-950/80 px-2 py-1 backdrop-blur-sm shadow-sm transition-all active:scale-95 ${toneClass}`}
+                  className={`pointer-events-auto mt-1.5 inline-flex max-w-full cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border bg-slate-950/86 px-2.5 py-1 shadow-sm transition-all active:scale-95 ${toneClass}`}
                 >
                   <span
                     className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest ${
                       isOnAir
-                        ? 'border border-red-500/50 bg-red-950/85 text-red-300'
+                        ? 'border border-red-500/50 bg-red-950/90 text-red-300'
                         : 'border border-slate-600/50 bg-slate-900 text-slate-400'
                     }`}
                   >
                     <span
                       className={`h-1.5 w-1.5 rounded-full ${
                         isOnAir
-                          ? 'bg-red-500 animate-pulse shadow-[0_0_6px_rgba(239,68,68,0.95)]'
+                          ? 'bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.9)]'
                           : 'bg-slate-500'
                       }`}
                     />
@@ -505,9 +543,9 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
 
                   {isOnAir && (
                     <span className="flex items-end gap-[2px] h-2.5 shrink-0" aria-hidden="true">
-                      <span className={`w-[2px] h-1.5 rounded-full animate-pulse ${eqBarClass}`} />
-                      <span className={`w-[2px] h-2.5 rounded-full animate-pulse ${eqBarClass}`} />
-                      <span className={`w-[2px] h-2 rounded-full animate-pulse ${eqBarClass}`} />
+                      <span className={`w-[2px] h-1.5 rounded-full ${eqBarClass}`} />
+                      <span className={`w-[2px] h-2.5 rounded-full ${eqBarClass}`} />
+                      <span className={`w-[2px] h-2 rounded-full ${eqBarClass}`} />
                     </span>
                   )}
 
@@ -537,8 +575,8 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
               )}
 
               <span
-                className={`font-arcade text-2xl sm:text-3xl leading-none arcade-stroke tabular-nums whitespace-nowrap ${
-                  isLowTime ? 'text-red-400 animate-pulse' : 'text-yellow-300'
+                className={`font-arcade italic text-3xl sm:text-4xl leading-none arcade-stroke tabular-nums whitespace-nowrap ${
+                  isLowTime ? 'text-red-400' : 'text-amber-300'
                 }`}
               >
                 {formatClock(hud.timeRemaining)}
@@ -554,14 +592,14 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
                   onPause();
                 }}
                 aria-label="Pause Game"
-                className="relative z-30 cursor-pointer touch-manipulation flex h-11 w-11 items-center justify-center rounded-full border-2 border-white/85 bg-slate-950/75 text-white backdrop-blur-sm shadow transition-transform hover:scale-105 active:scale-95"
+                className="relative z-30 cursor-pointer touch-manipulation flex h-11 w-11 items-center justify-center rounded-full border-2 border-white/90 bg-slate-950/82 text-white shadow-lg transition-transform hover:scale-105 active:scale-95"
               >
                 <Pause className="h-5 w-5 fill-white" />
               </button>
             </div>
 
             {showCompactDanger && (
-              <div className="flex items-center gap-1 rounded-md border border-red-400/70 bg-red-950/85 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-red-200 backdrop-blur-sm">
+              <div className="flex items-center gap-1 rounded-md border border-red-400/70 bg-red-950/90 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-red-200">
                 <AlertTriangle className="h-3 w-3 text-yellow-300 shrink-0" />
                 <span className="whitespace-nowrap">
                   {hud.chaserActive
@@ -583,16 +621,16 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
       {priorityAlert && !hud.isStageIntro && (
         <div className="mt-1.5 flex justify-center px-3">
           <div
-            className={`inline-flex max-w-[92vw] items-center gap-1.5 rounded-lg border px-3 py-1 font-hud text-[11px] sm:text-xs font-extrabold uppercase tracking-wider backdrop-blur-sm shadow ${
+            className={`inline-flex max-w-[92vw] items-center gap-1.5 rounded-lg border px-3 py-1 font-hud text-[11px] sm:text-xs font-extrabold uppercase tracking-wider shadow ${
               priorityAlert.tone === 'critical'
-                ? 'border-red-400/80 bg-red-950/85 text-yellow-200'
+                ? 'border-red-400/80 bg-red-950/90 text-yellow-200'
                 : priorityAlert.tone === 'toxic'
-                  ? 'border-lime-400/80 bg-lime-950/85 text-lime-200'
+                  ? 'border-lime-400/80 bg-lime-950/90 text-lime-200'
                   : priorityAlert.tone === 'warn'
-                    ? 'border-amber-400/80 bg-amber-950/85 text-amber-100'
+                    ? 'border-amber-400/80 bg-amber-950/90 text-amber-100'
                     : priorityAlert.tone === 'sprint'
-                      ? 'border-rose-400/80 bg-rose-950/85 text-yellow-200'
-                      : 'border-yellow-300/80 bg-slate-950/80 text-yellow-300'
+                      ? 'border-rose-400/80 bg-rose-950/90 text-yellow-200'
+                      : 'border-yellow-300/80 bg-slate-950/88 text-yellow-300'
             }`}
           >
             {(priorityAlert.tone === 'critical' || priorityAlert.tone === 'warn') && (
@@ -602,6 +640,65 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
           </div>
         </div>
       )}
+
+      {/* Dramatic Comic Kanji Impact Splash (Stage 1 変へとう！ / Stage 2 最高！ / Stage 5 好球回復！) */}
+      {hud.kanjiBanner && !hud.isStageIntro && (() => {
+        const { kanji, romaji, sub, tone, ratio } = hud.kanjiBanner;
+        const slamBoost = Math.max(0, ratio - 0.78) * 1.45;
+        const opacity = Math.min(1, ratio / 0.26);
+        const isSaikou = tone === 'saikou';
+        const isRecover = tone === 'recover';
+        const tilt = isRecover ? -1.8 : isSaikou ? -2.5 : -3.5;
+
+        return (
+          <div
+            aria-live="assertive"
+            style={{
+              opacity,
+              transform: `scale(${(1 + slamBoost).toFixed(3)}) rotate(${tilt}deg)`,
+            }}
+            className="pointer-events-none fixed inset-x-0 top-[20%] sm:top-[22%] z-35 flex flex-col items-center justify-center px-4 text-center"
+          >
+            <div
+              className={`relative rounded-3xl border-4 px-6 py-3 sm:px-9 sm:py-4 ${
+                isRecover
+                  ? 'border-yellow-200 bg-gradient-to-br from-emerald-600/95 via-amber-500/94 to-yellow-500/95 shadow-[0_0_46px_rgba(250,204,21,0.8),0_10px_0_#0f172a]'
+                  : isSaikou
+                    ? 'border-sky-200 bg-gradient-to-br from-fuchsia-600/95 via-pink-500/94 to-sky-500/95 shadow-[0_0_46px_rgba(56,189,248,0.75),0_10px_0_#0f172a]'
+                    : 'border-yellow-200 bg-gradient-to-br from-rose-600/95 via-orange-500/94 to-amber-500/95 shadow-[0_0_46px_rgba(251,191,36,0.75),0_10px_0_#0f172a]'
+              }`}
+            >
+              <div
+                className={`font-arcade text-5xl sm:text-7xl leading-none tracking-wider arcade-stroke ${
+                  isRecover
+                    ? 'text-yellow-200'
+                    : isSaikou
+                      ? 'text-sky-100'
+                      : 'text-yellow-300'
+                }`}
+              >
+                {kanji}
+              </div>
+              <div className="mt-1 font-arcade text-xl sm:text-2xl tracking-widest text-white arcade-stroke-sm">
+                {romaji}
+              </div>
+              {sub && (
+                <div
+                  className={`mt-1.5 inline-block rounded-lg border border-slate-950/80 px-2.5 py-0.5 font-hud text-[11px] sm:text-xs font-black uppercase tracking-wider shadow ${
+                    isRecover
+                      ? 'bg-emerald-200 text-slate-950'
+                      : isSaikou
+                        ? 'bg-sky-200 text-slate-950'
+                        : 'bg-yellow-300 text-slate-950'
+                  }`}
+                >
+                  {sub}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Stage 4 Pre-Run Japanese Male Warning Intro Overlay */}
       {hud.isStageIntro && (

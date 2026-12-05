@@ -89,6 +89,14 @@ class HapticsEngine {
     this.vibrateWithPriority([45, 22, 60], 3, 200);
   }
 
+  public fumbleDrop(): void {
+    this.vibrateWithPriority([55, 25, 45], 3, 210);
+  }
+
+  public fumbleRecover(): void {
+    this.vibrateWithPriority([45, 22, 85, 22, 60], 4, 280);
+  }
+
   public foulImpact(remainingLives: number): void {
     if (remainingLives <= 1) {
       this.vibrateWithPriority([60, 28, 85], 3, 220);

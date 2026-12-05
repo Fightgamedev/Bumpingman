@@ -38,6 +38,18 @@ export type GaijinGearPiece = 'helmet' | 'pads' | 'jersey' | 'cleats';
 
 export type SamuraiArmorPiece = 'kabuto' | 'do' | 'sode' | 'suneate';
 
+export type Stage1ClothPiece = 'cap' | 'jacket' | 'shorts';
+
+export type Stage2ClothPiece =
+  | 'phone'
+  | 'backpack'
+  | 'uniform'
+  | 'blue_bikini'
+  | 'pink_heart'
+  | 'cute_prints';
+
+export type DrunkGearPiece = 'phone' | 'jacket' | 'tie' | 'glasses';
+
 export type GaijinPickupKind = 'sake' | 'beer' | 'weed';
 
 export interface NpcProfile {
@@ -949,6 +961,9 @@ export interface HudSnapshot {
   staffBumpable?: boolean;
   chikanInstantLose?: boolean;
   isKawaiiTheme?: boolean;
+  stage2ItemsLeft?: number;
+  stage2OutfitLabel?: string;
+  stage2CutePrintName?: string;
   isSamuraiStage?: boolean;
   samuraiArmor?: Record<SamuraiArmorPiece, boolean>;
   isDrunkStage?: boolean;
@@ -956,6 +971,7 @@ export interface HudSnapshot {
   isGoalFinale?: boolean;
   finaleFadeRatio?: number;
   gaijinGear?: Record<GaijinGearPiece, boolean>;
+  fumbleActive?: boolean;
   gaijinRageRatio?: number;
   gaijinWeedRatio?: number;
   trainCrossingAlert?: boolean;
@@ -1014,6 +1030,13 @@ export interface HudSnapshot {
   crashFlashRatio: number; // 0 to 1
   bumpFlashRatio: number; // 0 to 1
   samuraiSlashFlashRatio?: number; // 0 to 1
+  kanjiBanner?: {
+    kanji: string;
+    romaji: string;
+    sub: string;
+    tone: 'hen' | 'saikou' | 'recover';
+    ratio: number;
+  } | null;
   impactShakePx: number;
   fps?: number;
   activeQualityTier?: ResolvedQualityTier;

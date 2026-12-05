@@ -6,6 +6,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   ArticulatedCharacter,
+  buildAmericanFootballMesh,
   buildAmericanGaijinModel,
   buildBeerBottlePickupMesh,
   buildDrunkSalarymanModel,
@@ -42,6 +43,7 @@ import {
 } from './resourceManifest';
 import {
   DailyChallengeConfig,
+  DrunkGearPiece,
   FloatingPopup,
   GaijinGearPiece,
   GaijinPickupKind,
@@ -58,6 +60,8 @@ import {
   RadioStationId,
   ResolvedQualityTier,
   SamuraiArmorPiece,
+  Stage1ClothPiece,
+  Stage2ClothPiece,
 } from '../types/game';
 import {
   detectHardwareTier,
@@ -149,6 +153,56 @@ const DRUNK_VISION_SHADER = {
   `,
 };
 
+const CINEMATIC_GRADE_SHADER = {
+  name: 'CinematicStationGradeShader',
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uContrast: { value: 1.07 },
+    uSaturation: { value: 1.12 },
+    uVignette: { value: 0.22 },
+    uWarmTint: { value: new THREE.Vector3(1.03, 1.0, 0.96) },
+    uShadowCool: { value: new THREE.Vector3(0.0, 0.012, 0.032) },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uContrast;
+    uniform float uSaturation;
+    uniform float uVignette;
+    uniform vec3 uWarmTint;
+    uniform vec3 uShadowCool;
+    varying vec2 vUv;
+
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 col = tex.rgb;
+
+      // Preserve crisp highlight saturation & warm-cool twilight separation in linear space
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, uSaturation);
+      col = max(vec3(0.0), (col - 0.18) * uContrast + 0.18);
+
+      float shadowMask = 1.0 - smoothstep(0.04, 0.45, luma);
+      float highlightMask = smoothstep(0.35, 1.15, luma);
+      col += uShadowCool * shadowMask;
+      col *= mix(vec3(1.0), uWarmTint, highlightMask);
+
+      // Subtle optical edge vignette framing the concourse perspective
+      vec2 centered = vUv - 0.5;
+      float vig = 1.0 - dot(centered, centered) * uVignette;
+      col *= clamp(vig, 0.65, 1.0);
+
+      gl_FragColor = vec4(max(vec3(0.0), col), tex.a);
+    }
+  `,
+};
+
 interface StarburstEffect {
   sprite: THREE.Sprite;
   age: number;
@@ -195,6 +249,7 @@ export class GameEngine {
   private renderer: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private colorGradePass: ShaderPass | null = null;
   private drunkPass: ShaderPass | null = null;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -211,7 +266,10 @@ export class GameEngine {
   private playerModel: ArticulatedCharacter;
   private currentLevel: LevelDefinition = getLevelById('tokyo-station');
   private activeDailyChallenge: DailyChallengeConfig | null = null;
+  private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
+  private sunFillLight: THREE.DirectionalLight;
   private impactLight: THREE.PointLight;
   private playerLaneHalo: THREE.Mesh;
   private speedLines: THREE.Mesh[] = [];
@@ -306,6 +364,15 @@ export class GameEngine {
     cleats: true,
   };
   private gearBrokenCount = 0;
+  private gaijinGearLossCooldown = 0;
+  private gaijinGearHitsBuffer = 0;
+  private fumbleActive = false;
+  private fumblePos = new THREE.Vector3();
+  private fumbleVel = new THREE.Vector3();
+  private fumbleTimer = 0;
+  private fumbleCooldown = 0;
+  private fumbleBallMesh: THREE.Group | null = null;
+  private fumbleRingMesh: THREE.Mesh | null = null;
   private pickupsConsumed = 0;
   private gaijinRageTimer = 0;
   private gaijinWeedTimer = 0;
@@ -324,6 +391,38 @@ export class GameEngine {
   };
   private samuraiArmorLostCount = 0;
   private samuraiDeflects = 0;
+
+  // Stage 1, 2 & 4 comedic clothing / item loss state
+  private stage1ClothesState: Record<Stage1ClothPiece, boolean> = {
+    cap: true,
+    jacket: true,
+    shorts: true,
+  };
+  private stage2ClothesState: Record<Stage2ClothPiece, boolean> = {
+    phone: true,
+    backpack: true,
+    uniform: true,
+    blue_bikini: true,
+    pink_heart: true,
+    cute_prints: true,
+  };
+  private stage2StripLevel = 0;
+  private stage2CutePrintIdx = 0;
+  private drunkGearState: Record<DrunkGearPiece, boolean> = {
+    phone: true,
+    jacket: true,
+    tie: true,
+    glasses: true,
+  };
+  private vomitDropStep = 0;
+  private kanjiBannerTimer = 0;
+  private kanjiBannerDuration = 1.75;
+  private kanjiBannerPayload: {
+    kanji: string;
+    romaji: string;
+    sub: string;
+    tone: 'hen' | 'saikou' | 'recover';
+  } | null = null;
 
   // Combo Abilities & Impact Polish
   private comboCharge = 0; // 0..100
@@ -344,9 +443,9 @@ export class GameEngine {
   private joySlideLatched = false;
   private keyInput = new THREE.Vector2(0, 0);
 
-  // Camera state
-  private camPos = new THREE.Vector3(0, 4.4, 7.2);
-  private camLookAt = new THREE.Vector3(0, 1.4, -8);
+  // Camera state (low over-the-shoulder arcade chase perspective)
+  private camPos = new THREE.Vector3(0, 2.55, 5.45);
+  private camLookAt = new THREE.Vector3(0, 1.5, -13.5);
   private shakeIntensity = 0;
   private lateralBank = 0;
 
@@ -489,45 +588,57 @@ export class GameEngine {
       this.scene.environment = null;
     }
 
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.95);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x524034, 1.08);
+    this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff4e0, 1.55);
-    this.keyLight.position.set(10, 22, 14);
+    const shadowRes = initialTier === 'high' ? 2048 : 1024;
+    this.keyLight = new THREE.DirectionalLight(0xffc278, 1.95);
+    this.keyLight.position.set(16, 17, 10);
     this.keyLight.castShadow = this.qualityConfig.enableShadows;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.mapSize.set(shadowRes, shadowRes);
     this.keyLight.shadow.camera.near = 2;
-    this.keyLight.shadow.camera.far = 68;
-    this.keyLight.shadow.camera.left = -16;
-    this.keyLight.shadow.camera.right = 16;
-    this.keyLight.shadow.camera.top = 24;
-    this.keyLight.shadow.camera.bottom = -28;
-    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.camera.far = 56;
+    this.keyLight.shadow.camera.left = -12;
+    this.keyLight.shadow.camera.right = 12;
+    this.keyLight.shadow.camera.top = 20;
+    this.keyLight.shadow.camera.bottom = -22;
+    this.keyLight.shadow.bias = -0.00035;
+    this.keyLight.shadow.normalBias = 0.024;
+    this.keyLight.shadow.radius = 2.5;
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.85);
-    rimLight.position.set(-14, 12, -20);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0x38bdf8, 1.32);
+    this.rimLight.position.set(-14, 12, -18);
+    this.scene.add(this.rimLight);
+
+    this.sunFillLight = new THREE.DirectionalLight(0xff9f59, 1.05);
+    this.sunFillLight.position.set(18, 4.5, -8);
+    this.scene.add(this.sunFillLight);
 
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.setPixelRatio(this.renderer.getPixelRatio());
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(w, h),
-        0.13,
-        0.24,
-        1.18
+        new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
+        0.26,
+        0.38,
+        0.9
       );
       this.bloomPass.enabled = this.qualityConfig.enableBloom;
       this.composer.addPass(this.bloomPass);
+      this.colorGradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
+      this.colorGradePass.enabled = true;
+      this.composer.addPass(this.colorGradePass);
       this.drunkPass = new ShaderPass(DRUNK_VISION_SHADER);
       this.drunkPass.uniforms.uAspect.value = w / Math.max(1, h);
       this.drunkPass.enabled = false;
       this.composer.addPass(this.drunkPass);
       this.composer.addPass(new OutputPass());
     }
+
+    this.applyStageLighting('tokyo-station');
 
     const targetAniso = Math.min(
       this.renderer.capabilities.getMaxAnisotropy(),
@@ -585,17 +696,45 @@ export class GameEngine {
     this.playerModel = this.bumpingManModel;
 
     this.playerLaneHalo = new THREE.Mesh(
-      new THREE.RingGeometry(0.58, 0.78, 28),
+      new THREE.RingGeometry(0.56, 0.88, 36),
       new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.72,
       })
     );
+    const haloInnerGlow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.58, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+      })
+    );
+    this.playerLaneHalo.add(haloInnerGlow);
     this.playerLaneHalo.rotation.x = -Math.PI / 2;
     this.playerLaneHalo.position.set(0, 0.028, 0);
     this.scene.add(this.playerLaneHalo);
+
+    this.fumbleBallMesh = buildAmericanFootballMesh(this.textures);
+    this.fumbleBallMesh.scale.setScalar(1.38);
+    this.fumbleBallMesh.visible = false;
+    this.scene.add(this.fumbleBallMesh);
+
+    this.fumbleRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.48, 0.74, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.9,
+      })
+    );
+    this.fumbleRingMesh.rotation.x = -Math.PI / 2;
+    this.fumbleRingMesh.visible = false;
+    this.scene.add(this.fumbleRingMesh);
 
     // Dynamic impact point light for punchy flashes on polished station floor
     this.impactLight = new THREE.PointLight(0xfde047, 0, 12, 1.4);
@@ -796,6 +935,12 @@ export class GameEngine {
     const shadowsChanged = this.renderer.shadowMap.enabled !== cfg.enableShadows;
     this.renderer.shadowMap.enabled = cfg.enableShadows;
     this.keyLight.castShadow = cfg.enableShadows;
+    const targetShadowRes = tier === 'high' ? 2048 : 1024;
+    if (this.keyLight.shadow.mapSize.width !== targetShadowRes) {
+      this.keyLight.shadow.mapSize.set(targetShadowRes, targetShadowRes);
+      this.keyLight.shadow.map?.dispose();
+      this.keyLight.shadow.map = null;
+    }
     if (shadowsChanged) {
       this.renderer.shadowMap.needsUpdate = true;
       this.scene.traverse((obj) => {
@@ -814,6 +959,9 @@ export class GameEngine {
 
     if (this.bloomPass) {
       this.bloomPass.enabled = cfg.enableBloom;
+    }
+    if (this.colorGradePass) {
+      this.colorGradePass.enabled = !this.isSoftwareGl;
     }
 
     this.textures.setAnisotropy(
@@ -864,6 +1012,7 @@ export class GameEngine {
       this.samuraiModel.samuraiArmor.sode.visible = true;
       this.samuraiModel.samuraiArmor.suneate.visible = true;
     }
+    this.resetAllCharacterGearVisibility();
     if (this.drunkSalarymanModel.dizzyStars) {
       this.drunkSalarymanModel.dizzyStars.visible = false;
     }
@@ -914,17 +1063,24 @@ export class GameEngine {
               ? 0x090d1a
               : level.id === 'shibuya-crossing'
                 ? 0x0f172a
-                : 0x111827;
+                : 0x162238;
       (this.scene.background as THREE.Color).setHex(skyHex);
       if (this.scene.fog) {
         const fog = this.scene.fog as THREE.FogExp2;
         fog.color.setHex(skyHex);
-        fog.density = level.id === 'shibuya-crossing' ? 0.0046 : 0.008;
+        fog.density =
+          level.id === 'shibuya-crossing'
+            ? 0.0046
+            : level.id === 'tokyo-station'
+              ? 0.0052
+              : 0.008;
       }
       if (!this.isSoftwareGl) {
         this.renderer.compile(this.scene, this.camera);
       }
     }
+
+    this.applyStageLighting(level.id);
 
     this.atmosphereMat.color.setHex(
       level.isKawaiiTheme
@@ -985,6 +1141,8 @@ export class GameEngine {
         this.renderer.compile(this.scene, this.camera);
       }
     }
+
+    this.applyStageLighting('daily-challenge');
 
     this.atmosphereMat.color.setHex(
       daily.characterId === 'samurai' || daily.characterId === 'drunk_salaryman'
@@ -1158,6 +1316,9 @@ export class GameEngine {
       this.americanGaijinModel.gaijinGear.cleats.visible = true;
     }
     this.gearBrokenCount = 0;
+    this.gaijinGearLossCooldown = 0;
+    this.gaijinGearHitsBuffer = 0;
+    this.resetFumbleState();
     this.pickupsConsumed = 0;
     this.gaijinRageTimer = 0;
     this.gaijinWeedTimer = 0;
@@ -1175,6 +1336,11 @@ export class GameEngine {
     }
     this.samuraiArmorLostCount = 0;
     this.samuraiDeflects = 0;
+    this.vomitDropStep = 0;
+    this.kanjiBannerTimer = 0;
+    this.kanjiBannerPayload = null;
+    this.resetAllCharacterGearVisibility();
+    this.npcManager.setStage2StripLevel(0);
 
     if (this.currentLevel.isGaijinStage) {
       this.vomitMat.color.setHex(0x4ade80);
@@ -1230,8 +1396,8 @@ export class GameEngine {
     this.playerModel.root.rotation.y = this.playerYaw;
     this.playerLaneHalo.position.set(this.playerPos.x, 0.028, this.playerPos.z);
 
-    this.camPos.set(0, 4.3, 6.2);
-    this.camLookAt.set(0, 1.4, -10);
+    this.camPos.set(0, 2.55, 5.45);
+    this.camLookAt.set(0, 1.5, -13.5);
 
     this.world.resetTrain();
     this.propDestruction.reset();
@@ -1318,6 +1484,14 @@ export class GameEngine {
     this.crashFlashTimer = 0;
     this.bumpFlashTimer = 0;
     this.samuraiSlashFlashTimer = 0;
+    this.kanjiBannerTimer = 0;
+    this.kanjiBannerPayload = null;
+    this.vomitDropStep = 0;
+    this.resetFumbleState();
+    this.gaijinGearLossCooldown = 0;
+    this.gaijinGearHitsBuffer = 0;
+    this.resetAllCharacterGearVisibility();
+    this.npcManager.setStage2StripLevel(0);
     this.lastDensityTier = 'NORMAL';
     if (this.drunkPass) this.drunkPass.enabled = false;
     this.resetVomitParticles();
@@ -1338,6 +1512,63 @@ export class GameEngine {
     this.world.resetTrain();
     this.propDestruction.reset();
     this.npcManager.seedMenuPreview(this.world.obstacles, this.currentLevel.totalMeters);
+  }
+
+  private resetFumbleState(): void {
+    this.fumbleActive = false;
+    this.fumbleTimer = 0;
+    this.fumbleCooldown = 0;
+    if (this.fumbleBallMesh) this.fumbleBallMesh.visible = false;
+    if (this.fumbleRingMesh) this.fumbleRingMesh.visible = false;
+    if (this.americanGaijinModel.gaijinFootball) {
+      this.americanGaijinModel.gaijinFootball.visible = true;
+    }
+  }
+
+  private resetAllCharacterGearVisibility(): void {
+    this.stage1ClothesState = { cap: true, jacket: true, shorts: true };
+    if (this.bumpingManModel.stage1Clothes) {
+      this.bumpingManModel.stage1Clothes.cap.visible = true;
+      this.bumpingManModel.stage1Clothes.jacket.visible = true;
+      this.bumpingManModel.stage1Clothes.shorts.visible = true;
+    }
+    this.stage2ClothesState = {
+      phone: true,
+      backpack: true,
+      uniform: true,
+      blue_bikini: true,
+      pink_heart: true,
+      cute_prints: true,
+    };
+    this.stage2StripLevel = 0;
+    this.stage2CutePrintIdx = 0;
+    this.schoolKidModel.stage2SetUnderwearPrint?.(0);
+    this.schoolKidModel.head.rotation.set(0, 0, 0);
+    if (this.schoolKidModel.stage2Clothes) {
+      this.schoolKidModel.stage2Clothes.phone.visible = true;
+      this.schoolKidModel.stage2Clothes.backpack.visible = true;
+      this.schoolKidModel.stage2Clothes.uniform.visible = true;
+      this.schoolKidModel.stage2Clothes.blue_bikini.visible = true;
+      this.schoolKidModel.stage2Clothes.pink_heart.visible = true;
+      this.schoolKidModel.stage2Clothes.cute_prints.visible = true;
+    }
+    this.drunkGearState = { phone: true, jacket: true, tie: true, glasses: true };
+    if (this.drunkSalarymanModel.drunkGear) {
+      this.drunkSalarymanModel.drunkGear.phone.visible = true;
+      this.drunkSalarymanModel.drunkGear.jacket.visible = true;
+      this.drunkSalarymanModel.drunkGear.tie.visible = true;
+      this.drunkSalarymanModel.drunkGear.glasses.visible = true;
+    }
+    this.gaijinGearState = { helmet: true, pads: true, jersey: true, cleats: true };
+    if (this.americanGaijinModel.gaijinGear) {
+      this.americanGaijinModel.gaijinGear.helmet.visible = true;
+      this.americanGaijinModel.gaijinGear.pads.visible = true;
+      this.americanGaijinModel.gaijinGear.jersey.visible = true;
+      this.americanGaijinModel.gaijinGear.cleats.visible = true;
+    }
+    if (this.americanGaijinModel.gaijinFootball) {
+      this.americanGaijinModel.gaijinFootball.visible = true;
+    }
   }
 
   public skipStageIntro(): void {
@@ -1401,12 +1632,19 @@ export class GameEngine {
     if (this.mode !== 'playing' || this.stageIntroTimer > 0 || this.vomitTimer > 0) return;
     if (this.dashCooldown > 0 || this.dashTimer > 0 || this.stumbleTimer > 0) return;
 
-    this.dashTimer = 0.28;
-    this.dashCooldown = 0.42;
+    const isGaijin = this.currentLevel.characterId === 'american_gaijin';
+    this.dashTimer = isGaijin ? 0.36 : 0.28;
+    this.dashCooldown = isGaijin ? 0.44 : 0.42;
     this.dashHitSomething = false;
     if (this.currentLevel.characterId === 'samurai') {
       this.slashAnimTimer = 0.28;
       soundEngine.playKatanaSlash(this.combo);
+    } else if (isGaijin) {
+      soundEngine.playTackleDash();
+      this.shakeTrauma = Math.min(1.2, this.shakeTrauma + 0.24);
+      this.impactLight.color.setHex(0xfacc15);
+      this.impactLight.intensity = 7.2;
+      this.npcManager.spawnCrashDebris(this.playerPos, 'sparks');
     } else {
       soundEngine.playDashWhoosh();
     }
@@ -1542,7 +1780,7 @@ export class GameEngine {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
-    const baseFov = w < h ? 70 : 58;
+    const baseFov = w < h ? 66 : 58;
     this.camera.fov = baseFov;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -1551,7 +1789,10 @@ export class GameEngine {
       this.composer.setSize(w, h);
     }
     if (this.bloomPass) {
-      this.bloomPass.resolution.set(w, h);
+      this.bloomPass.resolution.set(
+        Math.max(1, Math.floor(w / 2)),
+        Math.max(1, Math.floor(h / 2))
+      );
     }
     if (this.drunkPass) {
       this.drunkPass.uniforms.uAspect.value = w / Math.max(1, h);
@@ -1659,7 +1900,9 @@ export class GameEngine {
       this.updateDrunkPostProcessing(delta, elapsed);
       const useComposer = Boolean(
         this.composer &&
-          (this.qualityConfig.enableBloom || Boolean(this.drunkPass?.enabled))
+          (this.qualityConfig.enableBloom ||
+            Boolean(this.colorGradePass?.enabled) ||
+            Boolean(this.drunkPass?.enabled))
       );
       if (useComposer && this.composer) {
         this.composer.render();
@@ -1725,10 +1968,10 @@ export class GameEngine {
         false,
         () => {}
       );
-      const angle = elapsed * 0.2;
-      _v1.set(Math.sin(angle) * 5.2, 4.0, 5.5 + Math.cos(angle) * 2.5);
+      const angle = elapsed * 0.18;
+      _v1.set(Math.sin(angle) * 2.2, 2.55, 5.45 + Math.cos(angle) * 0.9);
       this.camera.position.lerp(_v1, 1 - Math.exp(-3 * delta));
-      _v2.set(0, 1.5, -14);
+      _v2.set(0, 1.5, -13.5);
       this.camera.lookAt(_v2);
       return;
     }
@@ -1823,6 +2066,19 @@ export class GameEngine {
         this.spawnVomitDroplets();
       }
 
+      // Stage 4: Progressively lose personal articles (phone, jacket, tie & glasses) during vomit cooldown!
+      if (this.vomitTimer <= 2.75 && this.vomitDropStep === 0) {
+        this.vomitDropStep = 1;
+        this.dropDrunkVomitArticle('phone', 'DROPPED PHONE!!');
+      } else if (this.vomitTimer <= 1.85 && this.vomitDropStep === 1) {
+        this.vomitDropStep = 2;
+        this.dropDrunkVomitArticle('jacket', 'SUIT JACKET OFF!!');
+      } else if (this.vomitTimer <= 0.95 && this.vomitDropStep === 2) {
+        this.vomitDropStep = 3;
+        this.dropDrunkVomitArticle('tie', 'LOST TIE & GLASSES!!');
+        this.dropDrunkVomitArticle('glasses');
+      }
+
       // Comedic hunched retching animation + camera framing
       this.playerModel.rig.position.y = -0.16 + Math.abs(Math.sin(elapsed * 18)) * 0.09;
       this.playerModel.rig.rotation.x = 0.86 + Math.sin(elapsed * 22) * 0.18;
@@ -1889,8 +2145,14 @@ export class GameEngine {
       }
     }
 
-    // Stage 5 American Gaijin Rage/Weed pickups & emerald haze puffs
+    // Stage 5 American Gaijin Rage/Weed pickups, armor/fumble cooldowns & emerald haze puffs
     if (this.currentLevel.isGaijinStage) {
+      if (this.gaijinGearLossCooldown > 0) {
+        this.gaijinGearLossCooldown = Math.max(0, this.gaijinGearLossCooldown - delta);
+      }
+      if (this.fumbleCooldown > 0) {
+        this.fumbleCooldown = Math.max(0, this.fumbleCooldown - delta);
+      }
       if (this.gaijinRageTimer > 0) {
         this.gaijinRageTimer = Math.max(0, this.gaijinRageTimer - delta);
       }
@@ -1915,6 +2177,12 @@ export class GameEngine {
     if (this.bumpFlashTimer > 0) this.bumpFlashTimer = Math.max(0, this.bumpFlashTimer - delta);
     if (this.samuraiSlashFlashTimer > 0) {
       this.samuraiSlashFlashTimer = Math.max(0, this.samuraiSlashFlashTimer - delta);
+    }
+    if (this.kanjiBannerTimer > 0) {
+      this.kanjiBannerTimer = Math.max(0, this.kanjiBannerTimer - delta);
+      if (this.kanjiBannerTimer === 0) {
+        this.kanjiBannerPayload = null;
+      }
     }
     if (this.impactLight.intensity > 0.05) {
       this.impactLight.intensity = THREE.MathUtils.damp(this.impactLight.intensity, 0, 14, delta);
@@ -1946,6 +2214,9 @@ export class GameEngine {
 
     this.processJoystickRunnerActions(delta);
     this.updateRunnerPlayer(delta, elapsed);
+    if (this.currentLevel.isGaijinStage && this.fumbleActive) {
+      this.updateFumbleBall(delta, elapsed);
+    }
     if (this.trackFallPhase !== 'none' || this.mode !== 'playing') {
       this.pushHudSnapshot();
       return;
@@ -2243,7 +2514,7 @@ export class GameEngine {
 
       // Stage 5 Underground Station Ceiling Clamp (prevents Super Jump from clipping through the ceiling!)
       const ceilingY = isGaijin ? (this.world.getCeilingHeight?.(this.playerPos.z) ?? null) : null;
-      const playerHeadHeight = 2.08;
+      const playerHeadHeight = 1.88;
       if (ceilingY !== null && this.playerPos.y + playerHeadHeight > ceilingY) {
         this.playerPos.y = Math.max(groundY, ceilingY - playerHeadHeight);
         if (this.playerVy > 0) {
@@ -2312,15 +2583,27 @@ export class GameEngine {
       );
       this.playerModel.rig.rotation.z = 0.15;
     } else if (this.dashTimer > 0 || this.slashAnimTimer > 0) {
-      this.playerModel.rig.position.y = 0;
       if (this.currentLevel.characterId === 'samurai') {
+        this.playerModel.rig.position.y = 0;
         const slashProgress = 1 - Math.max(this.dashTimer, this.slashAnimTimer) / 0.28;
         this.playerModel.rig.rotation.z = 0.22 * Math.sin(slashProgress * Math.PI);
         this.playerModel.rig.rotation.x = 0.22;
         this.playerModel.rightArm.rotation.x = THREE.MathUtils.lerp(-1.95, 0.72, slashProgress);
         this.playerModel.rightArm.rotation.z = THREE.MathUtils.lerp(-0.95, 0.55, slashProgress);
         this.playerModel.leftArm.rotation.x = 0.6;
+      } else if (this.currentLevel.characterId === 'american_gaijin') {
+        // Stage 5 Explosive Football Tackle Spear + Heisman Stiff-Arm + Cradled Ball!
+        const tackleP = 1 - Math.min(1, this.dashTimer / 0.36);
+        this.playerModel.rig.position.y = -0.24 * Math.sin(tackleP * Math.PI);
+        this.playerModel.rig.rotation.x = 0.64;
+        this.playerModel.rig.rotation.z = -0.26 * Math.sin(tackleP * Math.PI);
+        this.playerModel.rightArm.rotation.set(-1.42, 0.45, 0.38);
+        this.playerModel.leftArm.rotation.set(-1.68, 0.14, 0.34);
+        const tackleSwing = Math.sin(elapsed * 34) * 1.05;
+        this.playerModel.leftLeg.rotation.x = tackleSwing;
+        this.playerModel.rightLeg.rotation.x = -tackleSwing;
       } else {
+        this.playerModel.rig.position.y = 0;
         this.playerModel.rig.rotation.z = 0.28;
         this.playerModel.rig.rotation.x = 0.24;
         this.playerModel.rightArm.rotation.x = -0.85;
@@ -2332,8 +2615,8 @@ export class GameEngine {
       this.playerModel.rig.rotation.x = 0.12;
       this.playerModel.rig.rotation.z = 0;
       this.playerModel.leftArm.rotation.x = -0.9;
-      this.playerModel.rightArm.rotation.x = -0.9;
-      this.playerModel.rightArm.rotation.z = 0;
+      this.playerModel.rightArm.rotation.x = isGaijin ? -0.55 : -0.9;
+      this.playerModel.rightArm.rotation.z = isGaijin ? 0.16 : 0;
     } else if (this.stumbleTimer > 0) {
       this.playerModel.rig.position.y = 0;
       this.playerModel.rig.rotation.x = -0.22 * Math.sin(elapsed * 28);
@@ -2360,8 +2643,32 @@ export class GameEngine {
         delta
       );
       this.playerModel.leftArm.rotation.x = isDrunk ? -0.42 + swing * 0.4 : -swing * 0.9;
-      this.playerModel.rightArm.rotation.x = swing * 0.9;
-      this.playerModel.rightArm.rotation.z = isDrunk ? 0.18 : 0;
+      if (
+        this.currentLevel.characterId === 'school_kid' &&
+        this.stage2ClothesState.phone
+      ) {
+        this.playerModel.rightArm.rotation.set(-1.18, 0.25, -0.22);
+      } else {
+        this.playerModel.rightArm.rotation.x = isGaijin ? -0.45 + swing * 0.35 : swing * 0.9;
+        this.playerModel.rightArm.rotation.y = 0;
+        this.playerModel.rightArm.rotation.z = isDrunk ? 0.18 : isGaijin ? 0.16 : 0;
+      }
+      this.playerModel.leftArm.rotation.z = 0;
+    }
+
+    if (this.currentLevel.characterId === 'school_kid') {
+      const lookingAtPhone =
+        this.stage2ClothesState.phone &&
+        this.isGrounded &&
+        this.slideTimer <= 0 &&
+        this.dashTimer <= 0 &&
+        this.stumbleTimer <= 0;
+      this.playerModel.head.rotation.x = THREE.MathUtils.damp(
+        this.playerModel.head.rotation.x,
+        lookingAtPhone ? 0.24 : 0,
+        14,
+        delta
+      );
     }
 
     if (isDrunk) {
@@ -2399,8 +2706,14 @@ export class GameEngine {
     this.playerModel.root.rotation.y = this.playerYaw;
 
     // Keep shadow frustum, glowing floor halo & 3D speed-streak lines anchored around runner
-    this.keyLight.position.set(10, groundY + 22, this.playerPos.z + 10);
-    this.keyLight.target.position.set(0, groundY, this.playerPos.z - 12);
+    const isStage1 = this.currentLevel.id === 'tokyo-station';
+    this.keyLight.position.set(
+      isStage1 ? 14 : 10,
+      groundY + (isStage1 ? 16 : 21),
+      this.playerPos.z + (isStage1 ? 6 : 8)
+    );
+    this.keyLight.target.position.set(this.playerPos.x * 0.35, groundY, this.playerPos.z - 10);
+    this.sunFillLight.position.set(18, groundY + 4.5, this.playerPos.z - 8);
     this.impactLight.position.x = this.playerPos.x;
     this.impactLight.position.y = this.playerPos.y + 1.6;
     this.impactLight.position.z = this.playerPos.z - 0.6;
@@ -2432,8 +2745,8 @@ export class GameEngine {
       this.playerLaneHalo.scale.setScalar(1.18);
     } else {
       haloMat.color.setHex(isGaijin ? 0xef4444 : 0x38bdf8);
-      haloMat.opacity = 0.38;
-      this.playerLaneHalo.scale.setScalar(1.0);
+      haloMat.opacity = isStage1 ? 0.76 : 0.38;
+      this.playerLaneHalo.scale.setScalar(isStage1 ? 1.08 : 1.0);
     }
 
     const showWind =
@@ -2586,37 +2899,46 @@ export class GameEngine {
           const smashEv = this.world.smashPropObstacle(obs.id, this.playerPos, impactForce);
           if (smashEv) {
             this.applyPropDestructionEvent(smashEv, impactCtx);
-            continue;
+          } else {
+            const fallbackMat =
+              obs.kind === 'full' ? 'concrete' : obs.kind === 'slide' ? 'metal' : 'wood';
+            const fallbackPropKind =
+              obs.kind === 'full' ? 'pillar' : obs.kind === 'slide' ? 'slide_gantry' : 'bench';
+            const res = this.propDestruction.triggerBreak(
+              this.playerPos,
+              fallbackMat,
+              impactCtx,
+              isGaijin ? 75 : 65,
+              0,
+              { propKind: fallbackPropKind }
+            );
+            this.score += res.bonusPoints;
+            this.shakeTrauma = Math.min(1.2, this.shakeTrauma + res.screenShake);
+            if (res.hitstop > 0) {
+              this.hitstopTimer = Math.max(this.hitstopTimer, res.hitstop);
+            }
+            this.bumpFlashTimer = 0.14;
+            this.impactLight.color.setHex(res.flashColor);
+            this.impactLight.intensity = res.flashIntensity;
+            this.npcManager.spawnCrashDebris(this.playerPos, 'sparks');
+            haptics.bump(obs.kind === 'full', this.combo, res.impactForce);
+            this.emitWorldPopup(
+              this.playerPos,
+              `+${res.bonusPoints}!`,
+              isGaijin ? 'GAIJIN SMASH!' : impactCtx.isFever ? 'FEVER SMASH!' : 'PROP SMASH!',
+              'perfect'
+            );
           }
-
-          const fallbackMat =
-            obs.kind === 'full' ? 'concrete' : obs.kind === 'slide' ? 'metal' : 'wood';
-          const fallbackPropKind =
-            obs.kind === 'full' ? 'pillar' : obs.kind === 'slide' ? 'slide_gantry' : 'bench';
-          const res = this.propDestruction.triggerBreak(
-            this.playerPos,
-            fallbackMat,
-            impactCtx,
-            isGaijin ? 75 : 65,
-            0,
-            { propKind: fallbackPropKind }
-          );
-          this.score += res.bonusPoints;
-          this.shakeTrauma = Math.min(1.2, this.shakeTrauma + res.screenShake);
-          if (res.hitstop > 0) {
-            this.hitstopTimer = Math.max(this.hitstopTimer, res.hitstop);
+          // Stage 5: Crashing into heavy full pillars without Tackle/Rage/Fever can knock the football loose!
+          if (
+            isGaijin &&
+            obs.kind === 'full' &&
+            this.dashTimer <= 0 &&
+            this.feverTimer <= 0 &&
+            this.gaijinRageTimer <= 0
+          ) {
+            this.triggerFootballFumble();
           }
-          this.bumpFlashTimer = 0.14;
-          this.impactLight.color.setHex(res.flashColor);
-          this.impactLight.intensity = res.flashIntensity;
-          this.npcManager.spawnCrashDebris(this.playerPos, 'sparks');
-          haptics.bump(obs.kind === 'full', this.combo, res.impactForce);
-          this.emitWorldPopup(
-            this.playerPos,
-            `+${res.bonusPoints}!`,
-            isGaijin ? 'GAIJIN SMASH!' : impactCtx.isFever ? 'FEVER SMASH!' : 'PROP SMASH!',
-            'perfect'
-          );
         }
         continue;
       }
@@ -2708,16 +3030,9 @@ export class GameEngine {
           continue;
         }
 
-        // Dangerous NPCs -> Stage 2 Chikan Otoko = Instant Lose; otherwise resets combo & loses 1 life!
+        // Dangerous NPCs -> Stage 2 strips items first before hearts; otherwise resets combo & loses 1 life!
         if (!isGaijin && effCat === 'dangerous') {
           if (heightOverNpc > 1.15 || this.feverTimer > 0) continue;
-          if (
-            this.currentLevel.chikanInstantLose &&
-            npc.archetype === 'chikan_otoko'
-          ) {
-            this.handleDangerousFoul(npc);
-            return;
-          }
           if (this.invulnTimer <= 0) {
             this.handleDangerousFoul(npc);
             if (this.mode !== 'playing') return;
@@ -2861,6 +3176,7 @@ export class GameEngine {
     soundEngine.playObstacleStumble();
     haptics.heavyCrash();
     this.emitWorldPopup(this.playerPos, 'CRASH!', 'Combo Reset', 'warning');
+    this.triggerStageComedyClothDamage();
   }
 
   private handleDeliveryCrash(npc: RunnerNpc): void {
@@ -2966,38 +3282,49 @@ export class GameEngine {
     soundEngine.playDeliveryCrash();
     haptics.heavyCrash();
     this.emitWorldPopup(this.playerPos, 'CRASH!', 'Watch the Cart!', 'warning');
+    this.triggerStageComedyClothDamage();
+  }
+
+  private hasStage2ProtectiveLayer(): boolean {
+    return (
+      this.currentLevel.characterId === 'school_kid' &&
+      (this.stage2ClothesState.phone ||
+        this.stage2ClothesState.backpack ||
+        this.stage2ClothesState.uniform ||
+        this.stage2ClothesState.blue_bikini ||
+        this.stage2ClothesState.pink_heart)
+    );
   }
 
   private handleDangerousFoul(npc: RunnerNpc): void {
-    if (this.currentLevel.chikanInstantLose && npc.archetype === 'chikan_otoko') {
-      this.lives = 0;
+    const isStage2Protected = this.hasStage2ProtectiveLayer();
+    const isChikan =
+      this.currentLevel.chikanInstantLose && npc.archetype === 'chikan_otoko';
+
+    if (isStage2Protected) {
+      // Clarified Stage 2 rule: Lose items/outfits first before deducting hearts!
       this.comboSystem.resetCombo();
       this.shieldActive = false;
       this.dashTimer = 0;
-      this.shakeTrauma = 1.18;
-      this.crashFlashTimer = 0.6;
-      this.impactLight.color.setHex(0xef4444);
-      this.impactLight.intensity = 9.0;
-      this.warningMessage = 'KYAA! CRASHED INTO CHIKAN OTOKO!';
-      this.warningMessageTimer = 2.2;
-      voiceOverEngine.playMilestone('kawaii_danger');
-      this.triggerCaughtGameOver(npc);
-      return;
+      this.stumbleTimer = 0.36;
+      this.invulnTimer = 1.15;
+      this.hitstopTimer = 0.04;
+      this.crashFlashTimer = 0.42;
+    } else {
+      const foulShake = npc.physicsController.computeCameraShakeIntensity({
+        isCrash: true,
+      });
+      this.lives = Math.max(0, this.lives - 1);
+      this.comboSystem.resetCombo();
+      this.shieldActive = false;
+      this.dashTimer = 0;
+      this.stumbleTimer = 0.6;
+      this.invulnTimer = 1.15;
+      this.shakeTrauma = Math.min(1.2, this.shakeTrauma + foulShake);
+      this.hitstopTimer = 0.045;
+      this.crashFlashTimer = 0.55;
     }
-
-    const foulShake = npc.physicsController.computeCameraShakeIntensity({
-      isCrash: true,
-    });
-    this.lives = Math.max(0, this.lives - 1);
-    this.comboSystem.resetCombo();
-    this.shieldActive = false;
-    this.dashTimer = 0;
-    this.stumbleTimer = 0.6;
-    this.invulnTimer = 1.15;
-    this.shakeTrauma = Math.min(1.2, this.shakeTrauma + foulShake);
-    this.hitstopTimer = 0.045;
-    this.crashFlashTimer = 0.55;
-    this.impactLight.color.setHex(0xdc2626);
+    this.impactLight.color.setHex(isChikan ? 0xf472b6 : 0xdc2626);
     this.impactLight.intensity = 8.0;
 
     npc.aiState = 'knocked';
@@ -3024,6 +3351,20 @@ export class GameEngine {
       true
     );
 
+    if (isStage2Protected) {
+      if (isChikan) {
+        voiceOverEngine.playMilestone('kawaii_danger');
+      }
+      this.warningMessage = isChikan
+        ? 'KYAA!! CHIKAN GRABBED AN ITEM! OTAKU ESCALATING!'
+        : 'ITEM LOST!! PROTECT REMAINING GEAR!';
+      this.warningMessageTimer = 1.8;
+      haptics.heavyCrash();
+      this.emitWorldPopup(this.playerPos, 'ITEM LOST!', 'Combo Reset!', 'warning');
+      this.triggerStageComedyClothDamage();
+      return;
+    }
+
     const profile = NPC_PROFILES[npc.archetype];
     this.warningMessage = this.currentLevel.onlyStaffFoul
       ? `STAFF FOUL! -1 LIFE! (${this.lives} LEFT) · Don't bump ${profile.label}!`
@@ -3037,6 +3378,7 @@ export class GameEngine {
       'Combo Reset!',
       'danger'
     );
+    this.triggerStageComedyClothDamage();
 
     if (this.lives <= 0) {
       this.triggerCaughtGameOver(npc);
@@ -3094,7 +3436,7 @@ export class GameEngine {
       this.playerPos.z += physicsRes.playerPushbackZ;
     }
 
-    // Stage 5: Smashing stronger NPCs knocks random pieces of football armor off!
+    // Stage 5: Football armor stays on much longer (3 heavy hits / Sumo + 4.2s cooldown), & non-tackle crashes knock football loose!
     let lostGearPiece: GaijinGearPiece | null = null;
     let remainingGearCount = 4;
     if (
@@ -3104,20 +3446,40 @@ export class GameEngine {
         npc.archetype === 'delivery_worker' ||
         npc.archetype === 'tourist')
     ) {
-      const intact = (['helmet', 'pads', 'jersey', 'cleats'] as GaijinGearPiece[]).filter(
-        (p) => this.gaijinGearState[p]
-      );
-      if (intact.length > 0) {
-        lostGearPiece = intact[Math.floor(Math.random() * intact.length)];
-        this.gaijinGearState[lostGearPiece] = false;
-        if (this.americanGaijinModel.gaijinGear?.[lostGearPiece]) {
-          this.americanGaijinModel.gaijinGear[lostGearPiece].visible = false;
+      if (this.gaijinGearLossCooldown <= 0) {
+        this.gaijinGearHitsBuffer += 1;
+        if (npc.archetype === 'sumo' || this.gaijinGearHitsBuffer >= 3) {
+          const intact = (['cleats', 'pads', 'jersey', 'helmet'] as GaijinGearPiece[]).filter(
+            (p) => this.gaijinGearState[p]
+          );
+          if (intact.length > 0) {
+            const nonHelmet = intact.filter((p) => p !== 'helmet');
+            const pool = nonHelmet.length > 0 ? nonHelmet : intact;
+            lostGearPiece = pool[Math.floor(Math.random() * pool.length)];
+            this.gaijinGearState[lostGearPiece] = false;
+            if (this.americanGaijinModel.gaijinGear?.[lostGearPiece]) {
+              this.americanGaijinModel.gaijinGear[lostGearPiece].visible = false;
+            }
+            this.gearBrokenCount += 1;
+            this.gaijinGearLossCooldown = 4.2;
+            this.gaijinGearHitsBuffer = 0;
+            remainingGearCount = intact.length - 1;
+            this.npcManager.spawnGaijinGearDebris(this.playerPos, lostGearPiece);
+            soundEngine.playGearBreak();
+            voiceOverEngine.playMilestone('gaijin_gear_break');
+          }
         }
-        this.gearBrokenCount += 1;
-        remainingGearCount = intact.length - 1;
-        this.npcManager.spawnGaijinGearDebris(this.playerPos, lostGearPiece);
-        soundEngine.playGearBreak();
-        voiceOverEngine.playMilestone('gaijin_gear_break');
+      }
+
+      if (
+        !isDashing &&
+        !isFever &&
+        this.gaijinRageTimer <= 0 &&
+        (npc.archetype === 'sumo' ||
+          npc.archetype === 'delivery_worker' ||
+          npc.archetype === 'security_guard')
+      ) {
+        this.triggerFootballFumble();
       }
     }
 
@@ -3293,7 +3655,7 @@ export class GameEngine {
         : `ARMOR KNOCKED OFF (${remainingGearCount}/4 LEFT)`
       : isChikan
         ? isGaijin
-          ? `CHIKAN TRUCKED! x${multiplier}`
+          ? `CHIKAN TACKLED! x${multiplier}`
           : `+1 EXTRA LIFE! · x${multiplier}`
         : isSamurai
           ? samuraiSub
@@ -3363,6 +3725,260 @@ export class GameEngine {
       );
     }
     return true;
+  }
+
+  private triggerStageComedyClothDamage(): void {
+    const charId = this.currentLevel.characterId;
+
+    if (charId === 'bumping_man') {
+      const order: Stage1ClothPiece[] = ['jacket', 'shorts', 'cap'];
+      const nextPiece = order.find((p) => this.stage1ClothesState[p]);
+      if (nextPiece) {
+        this.stage1ClothesState[nextPiece] = false;
+        if (this.bumpingManModel.stage1Clothes?.[nextPiece]) {
+          this.bumpingManModel.stage1Clothes[nextPiece].visible = false;
+        }
+        this.npcManager.spawnStage1ClothDebris(this.playerPos, nextPiece);
+      }
+      soundEngine.playClothRip(false);
+      this.shakeTrauma = Math.min(1.2, this.shakeTrauma + 0.92);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
+      this.bumpFlashTimer = 0.35;
+      this.impactLight.color.setHex(0xfef08a);
+      this.impactLight.intensity = 8.0;
+
+      const subMap: Record<Stage1ClothPiece, string> = {
+        jacket: 'JACKET RIPPED OFF!!',
+        shorts: 'HEART BOXERS EXPOSED!!',
+        cap: 'CAP BLOWN OFF!!',
+      };
+      this.kanjiBannerPayload = {
+        kanji: '変へとう！',
+        romaji: 'HEN HETOU!',
+        sub: nextPiece ? subMap[nextPiece] : 'BARE COMEDY MODE!!',
+        tone: 'hen',
+      };
+      this.kanjiBannerDuration = 1.75;
+      this.kanjiBannerTimer = 1.75;
+      return;
+    }
+
+    if (charId === 'school_kid') {
+      const order = [
+        'phone',
+        'backpack',
+        'uniform',
+        'blue_bikini',
+        'pink_heart',
+      ] as const;
+      const cutePrintNames = [
+        'DUCK YELLOW',
+        'MOUSE MINT',
+        'STAR LAVENDER',
+        'BERRY CORAL',
+      ];
+      const nextPiece = order.find((p) => this.stage2ClothesState[p]);
+      let subText = '';
+
+      if (nextPiece) {
+        this.stage2ClothesState[nextPiece] = false;
+        if (this.schoolKidModel.stage2Clothes?.[nextPiece]) {
+          this.schoolKidModel.stage2Clothes[nextPiece].visible = false;
+        }
+        this.npcManager.spawnStage2ClothDebris(this.playerPos, nextPiece);
+        this.stage2StripLevel = Math.min(5, this.stage2StripLevel + 1);
+        if (nextPiece === 'pink_heart') {
+          this.stage2CutePrintIdx = 0;
+          this.schoolKidModel.stage2SetUnderwearPrint?.(0);
+          subText = `${cutePrintNames[0]} PRINT!!`;
+        } else {
+          const pieceSubMap: Record<
+            'phone' | 'backpack' | 'uniform' | 'blue_bikini',
+            string
+          > = {
+            phone: 'SMARTPHONE DROPPED!!',
+            backpack: 'BACKPACK KNOCKED OFF!!',
+            uniform: 'BLUE BIKINI REVEAL!!',
+            blue_bikini: 'PINK HEART PANTIES!!',
+          };
+          subText = pieceSubMap[nextPiece];
+        }
+      } else {
+        this.stage2StripLevel = 6;
+        this.stage2CutePrintIdx = (this.stage2CutePrintIdx + 1) % 4;
+        this.schoolKidModel.stage2SetUnderwearPrint?.(this.stage2CutePrintIdx);
+        this.npcManager.spawnStage2ClothDebris(this.playerPos, 'cute_prints');
+        subText = `${cutePrintNames[this.stage2CutePrintIdx]} PRINT!!`;
+      }
+
+      this.npcManager.setStage2StripLevel(this.stage2StripLevel);
+
+      const isExcitingReveal = this.stage2StripLevel >= 3;
+      soundEngine.playClothRip(isExcitingReveal);
+      if (isExcitingReveal) {
+        voiceOverEngine.playMilestone('otaku_excited');
+      }
+      this.shakeTrauma = Math.min(1.2, this.shakeTrauma + 0.98);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
+      this.bumpFlashTimer = 0.42;
+      this.impactLight.color.setHex(isExcitingReveal ? 0x38bdf8 : 0xf472b6);
+      this.impactLight.intensity = 8.5;
+
+      this.kanjiBannerPayload = {
+        kanji: '最高！',
+        romaji: 'SAIKOU!',
+        sub: subText,
+        tone: 'saikou',
+      };
+      this.kanjiBannerDuration = 1.85;
+      this.kanjiBannerTimer = 1.85;
+    }
+  }
+
+  private triggerFootballFumble(): void {
+    if (!this.currentLevel.isGaijinStage || this.fumbleActive || this.fumbleCooldown > 0) {
+      return;
+    }
+    this.fumbleActive = true;
+    this.fumbleTimer = 6.5;
+    this.fumbleCooldown = 4.0;
+    if (this.americanGaijinModel.gaijinFootball) {
+      this.americanGaijinModel.gaijinFootball.visible = false;
+    }
+    const groundY = this.world.getGroundY(this.playerPos.z);
+    this.fumblePos.set(this.playerPos.x, groundY + 1.05, this.playerPos.z - 2.3);
+    const sideDir = Math.random() < 0.5 ? -1 : 1;
+    this.fumbleVel.set(
+      sideDir * (4.0 + Math.random() * 2.5),
+      7.4,
+      -(this.currentForwardSpeed + 9.2)
+    );
+    if (this.fumbleBallMesh) {
+      this.fumbleBallMesh.position.copy(this.fumblePos);
+      this.fumbleBallMesh.visible = true;
+    }
+    if (this.fumbleRingMesh) {
+      this.fumbleRingMesh.position.set(this.fumblePos.x, groundY + 0.04, this.fumblePos.z);
+      this.fumbleRingMesh.visible = true;
+    }
+    this.shakeTrauma = Math.min(1.2, this.shakeTrauma + 0.56);
+    soundEngine.playFootballFumble();
+    haptics.fumbleDrop();
+    this.warningMessage = 'FUMBLE!! GRAB THE BOUNCING FOOTBALL!';
+    this.warningMessageTimer = 2.1;
+    this.emitWorldPopup(this.playerPos, 'FUMBLE!!', 'RECOVER THE BALL!', 'warning');
+    this.pushHudSnapshot();
+  }
+
+  private updateFumbleBall(delta: number, elapsed: number): void {
+    if (!this.fumbleActive || !this.fumbleBallMesh || !this.fumbleRingMesh) return;
+    this.fumbleTimer -= delta;
+
+    // Smoothly slow forward Z speed slightly below Gaijin's run speed after initial kick so player can catch it!
+    const targetFz = -(this.currentForwardSpeed * 0.72);
+    this.fumbleVel.z = THREE.MathUtils.damp(this.fumbleVel.z, targetFz, 2.2, delta);
+    this.fumbleVel.y -= 24 * delta;
+
+    this.fumblePos.addScaledVector(this.fumbleVel, delta);
+    if (this.fumblePos.x < -4.25) {
+      this.fumblePos.x = -4.25;
+      this.fumbleVel.x = Math.abs(this.fumbleVel.x) * 0.85 + 1.2;
+    } else if (this.fumblePos.x > 4.25) {
+      this.fumblePos.x = 4.25;
+      this.fumbleVel.x = -Math.abs(this.fumbleVel.x) * 0.85 - 1.2;
+    }
+
+    const groundY = this.world.getGroundY(this.fumblePos.z);
+    if (this.fumblePos.y <= groundY + 0.24) {
+      this.fumblePos.y = groundY + 0.24;
+      this.fumbleVel.y = 5.4 + Math.random() * 2.5;
+      this.fumbleVel.x = (Math.random() - 0.5) * 9.2;
+    }
+
+    this.fumbleBallMesh.position.copy(this.fumblePos);
+    this.fumbleBallMesh.rotation.x += delta * 11;
+    this.fumbleBallMesh.rotation.y += delta * 8;
+    this.fumbleBallMesh.rotation.z += delta * 6;
+    this.fumbleBallMesh.visible = true;
+
+    this.fumbleRingMesh.position.set(this.fumblePos.x, groundY + 0.04, this.fumblePos.z);
+    this.fumbleRingMesh.scale.setScalar(1 + Math.sin(elapsed * 18) * 0.16);
+    this.fumbleRingMesh.visible = true;
+
+    const dx = Math.abs(this.playerPos.x - this.fumblePos.x);
+    const dz = Math.abs(this.playerPos.z - this.fumblePos.z);
+    const dy = Math.abs(this.playerPos.y + 0.8 - this.fumblePos.y);
+    if (dx < 1.3 && dz < 1.55 && dy < 2.2) {
+      this.recoverFumbleBall();
+      return;
+    }
+
+    if (this.fumbleTimer <= 0 || this.fumblePos.z > this.playerPos.z + 3.8) {
+      this.resetFumbleState();
+      this.fumbleCooldown = 3.5;
+      this.emitWorldPopup(this.playerPos, 'BALL LOST', 'New Snap!', 'warning');
+      this.pushHudSnapshot();
+    }
+  }
+
+  private recoverFumbleBall(): void {
+    this.resetFumbleState();
+    this.fumbleCooldown = 4.2;
+    const bonusCombo = 3;
+    this.combo += bonusCombo;
+    this.comboTimer = Math.max(this.comboTimer, COMBO_RESET_SECONDS);
+    if (this.combo > this.maxCombo) this.maxCombo = this.combo;
+    const pts = 500 * getComboMultiplier(this.combo);
+    this.score += pts;
+    this.comboCharge = Math.min(100, this.comboCharge + 24);
+    this.shakeTrauma = Math.min(1.2, this.shakeTrauma + 0.96);
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
+    this.bumpFlashTimer = 0.36;
+    this.impactLight.color.setHex(0xfacc15);
+    this.impactLight.intensity = 9.0;
+
+    soundEngine.playFumbleRecover();
+    haptics.fumbleRecover();
+    voiceOverEngine.playMilestone('gaijin_fumble_recover');
+    this.npcManager.spawnCrashDebris(this.playerPos, 'sparks');
+    _v3.copy(this.playerPos);
+    _v3.y += 1.55;
+    this.spawnStarburst(_v3);
+
+    this.warningMessage = null;
+    this.warningMessageTimer = 0;
+    this.emitWorldPopup(
+      _v3,
+      `+${pts}!`,
+      `FUMBLE RECOVERED! +${bonusCombo} COMBO!`,
+      'perfect'
+    );
+    this.kanjiBannerPayload = {
+      kanji: '好球回復！',
+      romaji: 'NICE FUMBLE RECOVER!',
+      sub: `+${bonusCombo} COMBO · +${pts} PTS`,
+      tone: 'recover',
+    };
+    this.kanjiBannerDuration = 1.9;
+    this.kanjiBannerTimer = 1.9;
+    this.pushHudSnapshot();
+  }
+
+  private dropDrunkVomitArticle(
+    piece: DrunkGearPiece,
+    popupText?: string
+  ): void {
+    if (!this.drunkGearState[piece]) return;
+    this.drunkGearState[piece] = false;
+    if (this.drunkSalarymanModel.drunkGear?.[piece]) {
+      this.drunkSalarymanModel.drunkGear[piece].visible = false;
+    }
+    this.npcManager.spawnDrunkGearDebris(this.playerPos, piece);
+    this.shakeTrauma = Math.min(1.2, this.shakeTrauma + 0.28);
+    soundEngine.playClothRip(false);
+    if (popupText) {
+      this.emitWorldPopup(this.playerPos, popupText, 'BERO VOMIT DROP!', 'warning');
+    }
   }
 
   private checkEnemyProjectiles(): void {
@@ -3635,6 +4251,7 @@ export class GameEngine {
     this.slideTimer = 0;
     this.dashTimer = 0;
     this.stumbleTimer = 0;
+    this.resetFumbleState();
     this.gaijinWeedTimer = 0;
     this.weedShaderIntensity = 0;
     this.drunkShaderIntensity = 0;
@@ -3742,12 +4359,12 @@ export class GameEngine {
         this.camPos.lerp(_v1, 1 - Math.exp(-7 * delta));
         this.camLookAt.lerp(_v2, 1 - Math.exp(-9 * delta));
       } else if (t < 1.95) {
-        // Beat 2: Walk cleanly across boarding sill into the open train vestibule
+        // Beat 2: Walk cleanly across boarding sill into the enlarged open train vestibule
         const walkT = THREE.MathUtils.clamp((t - 1.15) / 0.8, 0, 1);
         const smoothWalk = walkT * walkT * (3 - 2 * walkT);
-        this.playerPos.x = THREE.MathUtils.lerp(5.05, 7.85, smoothWalk);
+        this.playerPos.x = THREE.MathUtils.lerp(5.05, 8.08, smoothWalk);
         this.playerPos.z = finaleZ;
-        this.playerPos.y = platformY + Math.abs(Math.sin(walkT * Math.PI * 4)) * 0.06;
+        this.playerPos.y = platformY + Math.abs(Math.sin(walkT * Math.PI * 4)) * 0.05;
 
         this.playerModel.root.rotation.y = THREE.MathUtils.lerp(
           -0.62,
@@ -3762,28 +4379,28 @@ export class GameEngine {
         this.playerModel.leftArm.rotation.set(-stride * 0.75, 0, 0.12);
         this.playerModel.rightArm.rotation.set(stride * 0.75, 0, -0.12);
 
-        _v1.set(1.6, Math.min(platformY + 2.1, maxCamY), finaleZ + 4.9);
-        _v2.set(7.4, platformY + 1.35, finaleZ);
+        _v1.set(1.55, Math.min(platformY + 2.05, maxCamY), finaleZ + 5.05);
+        _v2.set(7.65, platformY + 1.32, finaleZ);
         this.camPos.lerp(_v1, 1 - Math.exp(-6.5 * delta));
         this.camLookAt.lerp(_v2, 1 - Math.exp(-8 * delta));
       } else if (t < 2.85) {
         // Beat 3: Turn inside train vestibule & wave cheerfully at camera
-        this.playerPos.set(7.85, platformY, finaleZ);
+        this.playerPos.set(8.08, platformY, finaleZ);
         const turnT = THREE.MathUtils.clamp((t - 1.95) / 0.3, 0, 1);
         this.playerModel.root.rotation.y = THREE.MathUtils.lerp(
           Math.PI * 0.5,
           targetYawWave,
           turnT
         );
-        this.playerModel.rig.position.y = Math.abs(Math.sin(elapsed * 7.5)) * 0.035;
+        this.playerModel.rig.position.y = Math.abs(Math.sin(elapsed * 7.5)) * 0.03;
         this.playerModel.rig.rotation.set(0, 0, 0);
         this.playerModel.leftLeg.rotation.x = 0;
         this.playerModel.rightLeg.rotation.x = 0;
         this.playerModel.leftArm.rotation.set(-0.18, 0, 0.2);
         this.playerModel.rightArm.rotation.set(-2.55, 0, -0.5 + Math.sin(elapsed * 14) * 0.44);
 
-        _v1.set(2.0, Math.min(platformY + 1.85, maxCamY), finaleZ + 4.1);
-        _v2.set(7.65, platformY + 1.4, finaleZ);
+        _v1.set(1.9, Math.min(platformY + 1.82, maxCamY), finaleZ + 4.35);
+        _v2.set(7.92, platformY + 1.32, finaleZ);
         this.camPos.lerp(_v1, 1 - Math.exp(-6 * delta));
         this.camLookAt.lerp(_v2, 1 - Math.exp(-8 * delta));
       } else if (t < 3.45) {
@@ -3795,7 +4412,7 @@ export class GameEngine {
           this.comboBanner = `DOORS CLOSING — ${this.currentLevel.trainName}!`;
           this.comboBannerTimer = 1.6;
         }
-        this.playerPos.set(7.85, platformY, finaleZ);
+        this.playerPos.set(8.08, platformY, finaleZ);
         this.playerModel.root.rotation.y = targetYawWave;
         this.playerModel.rig.position.y = 0;
         this.playerModel.rig.rotation.set(0, 0, 0);
@@ -3804,8 +4421,8 @@ export class GameEngine {
         this.playerModel.leftArm.rotation.set(-0.15, 0, 0.18);
         this.playerModel.rightArm.rotation.set(-2.52, 0, -0.45 + Math.sin(elapsed * 12) * 0.32);
 
-        _v1.set(1.9, Math.min(platformY + 1.88, maxCamY), finaleZ + 4.35);
-        _v2.set(7.65, platformY + 1.4, finaleZ);
+        _v1.set(1.8, Math.min(platformY + 1.85, maxCamY), finaleZ + 4.55);
+        _v2.set(7.92, platformY + 1.32, finaleZ);
         this.camPos.lerp(_v1, 1 - Math.exp(-5 * delta));
         this.camLookAt.lerp(_v2, 1 - Math.exp(-8 * delta));
       } else {
@@ -3824,12 +4441,12 @@ export class GameEngine {
         const pullT = THREE.MathUtils.clamp(moveT / 0.85, 0, 1);
         const easePull = pullT * pullT * (3 - 2 * pullT);
         _v1.set(
-          THREE.MathUtils.lerp(1.9, -2.2, easePull),
-          Math.min(platformY + THREE.MathUtils.lerp(1.88, 4.4, easePull), maxCamY),
-          finaleZ + THREE.MathUtils.lerp(4.35, 14.8, easePull)
+          THREE.MathUtils.lerp(1.8, -2.2, easePull),
+          Math.min(platformY + THREE.MathUtils.lerp(1.85, 4.4, easePull), maxCamY),
+          finaleZ + THREE.MathUtils.lerp(4.55, 14.8, easePull)
         );
         _v2.set(
-          THREE.MathUtils.lerp(7.65, 8.2, easePull),
+          THREE.MathUtils.lerp(7.92, 8.55, easePull),
           platformY + 1.65,
           finaleZ - easePull * 9.0
         );
@@ -4198,6 +4815,7 @@ export class GameEngine {
 
         if (triggersVomit) {
           this.vomitTimer = 3.0;
+          this.vomitDropStep = 0;
           this.vomitEmitCooldown = 0;
           this.vomitVoiceTimer = 1.6;
           this.recentSakeTimestamps = [];
@@ -4640,8 +5258,12 @@ export class GameEngine {
     const groundY = this.world.getGroundY(this.playerPos.z);
     const groundSlope = this.world.getGroundSlope(this.playerPos.z);
     const jumpLift = Math.max(0, this.playerPos.y - groundY);
-    const followDist = 5.6;
-    const rawFollowHeight = groundY + 3.55 + jumpLift * 0.4;
+    const slideDip = this.slideTimer > 0 ? -0.24 : 0;
+    const strideBob = this.isGrounded && this.slideTimer <= 0
+      ? Math.sin(this.playerWalkPhase * 2) * 0.032
+      : 0;
+    const followDist = 5.45;
+    const rawFollowHeight = groundY + 2.55 + jumpLift * 0.42 + slideDip + strideBob;
     const camCeil = this.currentLevel.isGaijinStage
       ? (this.world.getCeilingHeight?.(this.playerPos.z) ?? null)
       : null;
@@ -4649,7 +5271,7 @@ export class GameEngine {
       camCeil !== null ? Math.min(rawFollowHeight, camCeil - 0.65) : rawFollowHeight;
 
     _v1.set(
-      this.playerPos.x * 0.72,
+      this.playerPos.x * 0.76,
       followHeight,
       this.playerPos.z + followDist
     );
@@ -4660,9 +5282,9 @@ export class GameEngine {
     this.camPos.z = _v1.z; // Lock Z tracking cleanly at runner speed
 
     _v2.set(
-      this.playerPos.x * 0.55,
-      groundY + 1.55 + jumpLift * 0.35 - groundSlope * 1.4,
-      this.playerPos.z - 8.5
+      this.playerPos.x * 0.56,
+      groundY + 1.5 + jumpLift * 0.32 + slideDip * 0.4 - groundSlope * 1.4,
+      this.playerPos.z - 13.5
     );
     this.camLookAt.lerp(_v2, 1 - Math.exp(-10 * delta));
 
@@ -4682,8 +5304,8 @@ export class GameEngine {
     // Dynamic speed + Fever FOV & toneMapping punch!
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    const baseFov = w < h ? 70 : 58;
-    const speedExtra = THREE.MathUtils.clamp((this.currentForwardSpeed - 8.6) * 0.9, 0, 9);
+    const baseFov = w < h ? 66 : 58;
+    const speedExtra = THREE.MathUtils.clamp((this.currentForwardSpeed - 8.6) * 0.85, 0, 8.5);
     const targetFov =
       this.feverTimer > 0
         ? baseFov + speedExtra + 9
@@ -4695,7 +5317,8 @@ export class GameEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    const targetExposure = this.feverTimer > 0 ? 1.14 : 1.04;
+    const baseExposure = this.currentLevel.id === 'tokyo-station' ? 1.1 : 1.05;
+    const targetExposure = this.feverTimer > 0 ? baseExposure + 0.1 : baseExposure;
     this.renderer.toneMappingExposure = THREE.MathUtils.damp(
       this.renderer.toneMappingExposure,
       targetExposure,
@@ -4803,6 +5426,32 @@ export class GameEngine {
             ? 'WOBBLY'
             : 'TIPSY';
 
+    const isSchoolKid = this.currentLevel.characterId === 'school_kid';
+    const cutePrintNames = [
+      'Duck Yellow',
+      'Mouse Mint',
+      'Star Lavender',
+      'Berry Coral',
+    ];
+    const stage2ItemsLeft = isSchoolKid
+      ? (['phone', 'backpack', 'uniform', 'blue_bikini', 'pink_heart'] as const).filter(
+          (p) => this.stage2ClothesState[p]
+        ).length
+      : undefined;
+    const stage2OutfitLabel = !isSchoolKid
+      ? undefined
+      : this.stage2ClothesState.phone
+        ? 'Phone + Backpack'
+        : this.stage2ClothesState.backpack
+          ? 'Backpack + Uniform'
+          : this.stage2ClothesState.uniform
+            ? 'Shinjuku Uniform'
+            : this.stage2ClothesState.blue_bikini
+              ? 'Blue Bikini'
+              : this.stage2ClothesState.pink_heart
+                ? 'Pink Heart'
+                : cutePrintNames[this.stage2CutePrintIdx];
+
     this.callbacks.onHudUpdate({
       levelId: this.currentLevel.id,
       levelNumber: this.currentLevel.number,
@@ -4817,6 +5466,12 @@ export class GameEngine {
       staffBumpable: this.currentLevel.staffBumpable,
       chikanInstantLose: this.currentLevel.chikanInstantLose,
       isKawaiiTheme: this.currentLevel.isKawaiiTheme,
+      stage2ItemsLeft,
+      stage2OutfitLabel,
+      stage2CutePrintName:
+        isSchoolKid && stage2ItemsLeft === 0
+          ? cutePrintNames[this.stage2CutePrintIdx]
+          : undefined,
       isSamuraiStage: this.currentLevel.isSamuraiStage,
       samuraiArmor: this.currentLevel.isSamuraiStage ? { ...this.samuraiArmorState } : undefined,
       isDrunkStage: isDrunk,
@@ -4824,6 +5479,7 @@ export class GameEngine {
       isGoalFinale: this.mode === 'finale' && this.finaleOutcome === 'caught_train',
       finaleFadeRatio: this.mode === 'finale' ? this.finaleFadeRatio : 0,
       gaijinGear: isGaijin ? { ...this.gaijinGearState } : undefined,
+      fumbleActive: isGaijin ? this.fumbleActive : false,
       gaijinRageRatio: isGaijin ? THREE.MathUtils.clamp(this.gaijinRageTimer / 6.5, 0, 1) : 0,
       gaijinWeedRatio: isGaijin ? THREE.MathUtils.clamp(this.gaijinWeedTimer / 7.5, 0, 1) : 0,
       trainCrossingAlert: Boolean(this.trainCrossingAlert),
@@ -4898,6 +5554,17 @@ export class GameEngine {
         this.currentLevel.characterId === 'samurai'
           ? THREE.MathUtils.clamp(this.samuraiSlashFlashTimer / 0.28, 0, 1)
           : 0,
+      kanjiBanner:
+        this.kanjiBannerTimer > 0 && this.kanjiBannerPayload
+          ? {
+              ...this.kanjiBannerPayload,
+              ratio: THREE.MathUtils.clamp(
+                this.kanjiBannerTimer / Math.max(0.1, this.kanjiBannerDuration),
+                0,
+                1
+              ),
+            }
+          : null,
       impactShakePx: Math.round(this.shakeTrauma * this.shakeTrauma * 10),
       fps: this.settings.showFpsCounter ? this.currentFps : undefined,
       activeQualityTier: this.qualityConfig.tier,
@@ -4952,6 +5619,7 @@ export class GameEngine {
       }
     });
 
+    this.colorGradePass?.dispose();
     this.drunkPass?.dispose();
     this.composer?.dispose();
     this.renderer.dispose();
@@ -5021,42 +5689,188 @@ export class GameEngine {
     }
   }
 
+  private applyStageLighting(levelId: LevelId): void {
+    const isStage1 = levelId === 'tokyo-station';
+    if (isStage1) {
+      this.hemiLight.color.setHex(0x8ec5fc);
+      this.hemiLight.groundColor.setHex(0x5c4332);
+      this.hemiLight.intensity = 1.08;
+      this.keyLight.color.setHex(0xffc780);
+      this.keyLight.intensity = 1.95;
+      this.rimLight.color.setHex(0x38bdf8);
+      this.rimLight.intensity = 1.32;
+      this.sunFillLight.color.setHex(0xff9a52);
+      this.sunFillLight.intensity = 1.05;
+      this.renderer.toneMappingExposure = 1.1;
+      if (this.bloomPass) {
+        this.bloomPass.strength = 0.26;
+        this.bloomPass.radius = 0.38;
+        this.bloomPass.threshold = 0.9;
+      }
+      if (this.colorGradePass) {
+        this.colorGradePass.uniforms.uContrast.value = 1.08;
+        this.colorGradePass.uniforms.uSaturation.value = 1.14;
+        this.colorGradePass.uniforms.uVignette.value = 0.22;
+        (this.colorGradePass.uniforms.uWarmTint.value as THREE.Vector3).set(1.04, 1.0, 0.95);
+        (this.colorGradePass.uniforms.uShadowCool.value as THREE.Vector3).set(0.0, 0.012, 0.032);
+      }
+      if (this.scene.background instanceof THREE.Color) {
+        this.scene.background.setHex(0x162238);
+      }
+      if (this.scene.fog) {
+        const fog = this.scene.fog as THREE.FogExp2;
+        fog.color.setHex(0x162238);
+        fog.density = 0.005;
+      }
+    } else {
+      this.hemiLight.color.setHex(0xe0f2fe);
+      this.hemiLight.groundColor.setHex(0x1e293b);
+      this.hemiLight.intensity = 0.98;
+      this.keyLight.color.setHex(0xfff4e0);
+      this.keyLight.intensity = 1.62;
+      this.rimLight.color.setHex(0x38bdf8);
+      this.rimLight.intensity = 0.92;
+      this.sunFillLight.color.setHex(0x93c5fd);
+      this.sunFillLight.intensity = 0.35;
+      this.renderer.toneMappingExposure = 1.05;
+      if (this.bloomPass) {
+        this.bloomPass.strength = 0.16;
+        this.bloomPass.radius = 0.28;
+        this.bloomPass.threshold = 1.08;
+      }
+      if (this.colorGradePass) {
+        this.colorGradePass.uniforms.uContrast.value = 1.05;
+        this.colorGradePass.uniforms.uSaturation.value = 1.08;
+        this.colorGradePass.uniforms.uVignette.value = 0.18;
+        (this.colorGradePass.uniforms.uWarmTint.value as THREE.Vector3).set(1.01, 1.0, 0.98);
+        (this.colorGradePass.uniforms.uShadowCool.value as THREE.Vector3).set(0.004, 0.008, 0.02);
+      }
+    }
+  }
+
   private createStationEnvironmentTexture(): THREE.Texture | null {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x0f172a);
-
     const disposables: Array<{ dispose: () => void }> = [];
+
     try {
-      const addPanel = (
-        w: number,
-        h: number,
-        pos: [number, number, number],
-        rot: [number, number, number],
-        color: number
-      ) => {
-        const geo = new THREE.PlaneGeometry(w, h);
-        const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(pos[0], pos[1], pos[2]);
-        mesh.rotation.set(rot[0], rot[1], rot[2]);
-        envScene.add(mesh);
-        disposables.push(geo, mat);
-      };
+      // Procedural HDR HalfFloat Equirectangular Station Probe (true >1.0 specular peaks for PBR metals & wet granite)
+      pmrem.compileEquirectangularShader();
+      const width = 256;
+      const height = 128;
+      const data = new Uint16Array(width * height * 4);
+      const toHalf = THREE.DataUtils.toHalfFloat;
 
-      // Overhead cool-white station fluorescent/LED strips
-      addPanel(2.4, 24, [-4.2, 8.5, 0], [Math.PI / 2, 0, 0], 0xe0f2fe);
-      addPanel(2.4, 24, [0, 8.5, 0], [Math.PI / 2, 0, 0], 0xffffff);
-      addPanel(2.4, 24, [4.2, 8.5, 0], [Math.PI / 2, 0, 0], 0xe0f2fe);
-      // Warm Tokyo ramen/kiosk side bounce & twilight cyan horizon strip
-      addPanel(22, 2.2, [-10, 2.5, 0], [0, Math.PI / 2, 0], 0xfdba74);
-      addPanel(22, 2.2, [10, 2.5, 0], [0, -Math.PI / 2, 0], 0x7dd3fc);
-      // Ground dark slate bounce
-      addPanel(22, 22, [0, -2, 0], [-Math.PI / 2, 0, 0], 0x1e293b);
+      for (let y = 0; y < height; y++) {
+        // v = 0 at bottom (-Y), 1 at top (+Y) in DataTexture
+        const v = (y + 0.5) / height;
+        const theta = (1.0 - v) * Math.PI;
+        const sinTheta = Math.sin(theta);
+        const dirY = Math.cos(theta);
 
-      return pmrem.fromScene(envScene, 0.04).texture;
+        for (let x = 0; x < width; x++) {
+          const u = (x + 0.5) / width;
+          const phi = u * Math.PI * 2.0;
+          const dirX = -sinTheta * Math.sin(phi);
+          const dirZ = -sinTheta * Math.cos(phi);
+
+          let r = 0.14;
+          let g = 0.19;
+          let b = 0.28;
+
+          if (dirY > 0.02) {
+            // Upper hemisphere: vaulted steel station ceiling + sunset +X window + cool -X commuter bounce
+            const sunsetFacing = Math.max(0, dirX);
+            const horizonBand = Math.exp(-Math.pow((dirY - 0.12) * 5.2, 2.0));
+            const sunsetGlow = Math.pow(sunsetFacing, 1.8) * horizonBand;
+            const zenith = Math.pow(Math.max(0, dirY), 1.4);
+
+            r = 0.12 + 0.06 * zenith + sunsetGlow * 3.6;
+            g = 0.18 + 0.10 * zenith + sunsetGlow * 1.55;
+            b = 0.30 + 0.22 * zenith + sunsetGlow * 0.55;
+
+            // Left parked commuter silver-blue bounce + warm train window strip
+            const trainFacing = Math.max(0, -dirX) * Math.exp(-Math.pow((dirY - 0.14) * 5.0, 2.0));
+            r += trainFacing * 0.72;
+            g += trainFacing * 0.88;
+            b += trainFacing * 1.25;
+
+            // Three longitudinal overhead warm-white LED ceiling troffers
+            const xProj = dirX / Math.max(0.25, dirY);
+            const trofferMask =
+              Math.exp(-Math.pow(Math.abs(xProj), 2.4) * 9.0) +
+              Math.exp(-Math.pow(Math.abs(xProj - 0.58), 2.4) * 10.0) +
+              Math.exp(-Math.pow(Math.abs(xProj + 0.58), 2.4) * 10.0);
+            const overheadCap = THREE.MathUtils.smoothstep(dirY, 0.38, 0.72);
+            const ledStrength = trofferMask * overheadCap * 4.4;
+            r += ledStrength * 1.05;
+            g += ledStrength * 0.94;
+            b += ledStrength * 0.76;
+
+            // Vivid cyan station vault neon ribs running along sides
+            const archBand = Math.exp(-Math.pow((dirY - 0.46) * 7.5, 2.0)) * (0.45 + 0.55 * Math.abs(Math.cos(dirZ * 6.0)));
+            const sideArch = archBand * THREE.MathUtils.smoothstep(Math.abs(dirX), 0.28, 0.78);
+            r += sideArch * 0.35;
+            g += sideArch * 2.15;
+            b += sideArch * 4.2;
+          } else {
+            // Lower hemisphere: granite floor warm/cool bounce
+            const floorDepth = Math.min(1, -dirY);
+            r = 0.16 - floorDepth * 0.06 + Math.max(0, dirX) * 0.14;
+            g = 0.15 - floorDepth * 0.05;
+            b = 0.20 - floorDepth * 0.06 + Math.max(0, -dirX) * 0.08;
+          }
+
+          const idx = (y * width + x) * 4;
+          data[idx] = toHalf(Math.min(12, r));
+          data[idx + 1] = toHalf(Math.min(12, g));
+          data[idx + 2] = toHalf(Math.min(12, b));
+          data[idx + 3] = toHalf(1.0);
+        }
+      }
+
+      const equirectTex = new THREE.DataTexture(
+        data,
+        width,
+        height,
+        THREE.RGBAFormat,
+        THREE.HalfFloatType
+      );
+      equirectTex.mapping = THREE.EquirectangularReflectionMapping;
+      equirectTex.magFilter = THREE.LinearFilter;
+      equirectTex.minFilter = THREE.LinearFilter;
+      equirectTex.needsUpdate = true;
+      disposables.push(equirectTex);
+
+      return pmrem.fromEquirectangular(equirectTex).texture;
     } catch {
-      return null;
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x0f172a);
+      try {
+        const addPanel = (
+          w: number,
+          h: number,
+          pos: [number, number, number],
+          rot: [number, number, number],
+          color: number
+        ) => {
+          const geo = new THREE.PlaneGeometry(w, h);
+          const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.set(pos[0], pos[1], pos[2]);
+          mesh.rotation.set(rot[0], rot[1], rot[2]);
+          envScene.add(mesh);
+          disposables.push(geo, mat);
+        };
+        addPanel(2.4, 24, [-4.2, 8.5, 0], [Math.PI / 2, 0, 0], 0x7dd3fc);
+        addPanel(2.4, 24, [0, 8.5, 0], [Math.PI / 2, 0, 0], 0xfef3c7);
+        addPanel(2.4, 24, [4.2, 8.5, 0], [Math.PI / 2, 0, 0], 0x7dd3fc);
+        addPanel(22, 3.6, [10, 3.0, 0], [0, -Math.PI / 2, 0], 0xfdba74);
+        addPanel(22, 2.4, [-10, 2.5, 0], [0, Math.PI / 2, 0], 0x60a5fa);
+        addPanel(22, 22, [0, -2, 0], [-Math.PI / 2, 0, 0], 0x1e293b);
+        return pmrem.fromScene(envScene, 0.04).texture;
+      } catch {
+        return null;
+      }
     } finally {
       disposables.forEach((d) => d.dispose());
       pmrem.dispose();

@@ -40,9 +40,10 @@ export interface ResourceManifestReport {
 }
 
 export const TEXTURE_RESOURCE_MANIFEST: TextureManifestEntry[] = [
-  { key: 'floorTile', kind: 'color', fallbackHex: 0x475569, repeat: [16, 22] },
-  { key: 'floorNormal', kind: 'normal', fallbackHex: 0x8080ff, repeat: [16, 22] },
-  { key: 'floorRoughness', kind: 'roughness', fallbackHex: 0x808080, repeat: [16, 22] },
+  { key: 'floorTile', kind: 'color', fallbackHex: 0x475569, repeat: [2, 2] },
+  { key: 'floorNormal', kind: 'normal', fallbackHex: 0x8080ff, repeat: [2, 2] },
+  { key: 'floorRoughness', kind: 'roughness', fallbackHex: 0x808080, repeat: [2, 2] },
+  { key: 'floorAO', kind: 'roughness', fallbackHex: 0xffffff, repeat: [2, 2] },
   { key: 'fabricNormal', kind: 'normal', fallbackHex: 0x8080ff, repeat: [3, 3] },
   { key: 'metalNormal', kind: 'normal', fallbackHex: 0x8080ff, repeat: [2, 2] },
   { key: 'lightShaft', kind: 'alpha', fallbackHex: 0xfef9c3 },
@@ -99,6 +100,13 @@ export const TEXTURE_RESOURCE_MANIFEST: TextureManifestEntry[] = [
   { key: 'shibuyaPoster', kind: 'color', fallbackHex: 0x1e293b },
   { key: 'beerLabel', kind: 'color', fallbackHex: 0xfacc15 },
   { key: 'weedLabel', kind: 'color', fallbackHex: 0x16a34a },
+  { key: 'footballLeather', kind: 'color', fallbackHex: 0x7c2d12 },
+  { key: 'underwearDuckYellow', kind: 'color', fallbackHex: 0xfef08a, repeat: [2, 1] },
+  { key: 'underwearMouseMint', kind: 'color', fallbackHex: 0x6ee7b7, repeat: [2, 1] },
+  { key: 'underwearStarLavender', kind: 'color', fallbackHex: 0xe9d5ff, repeat: [2, 1] },
+  { key: 'underwearBerryCoral', kind: 'color', fallbackHex: 0xfecdd3, repeat: [2, 1] },
+  { key: 'stage1CommuterBody', kind: 'color', fallbackHex: 0xcbd5e1 },
+  { key: 'stage1SunsetSky', kind: 'color', fallbackHex: 0xf59e0b },
 ];
 
 export const AUDIO_RESOURCE_MANIFEST: AudioManifestEntry[] = [

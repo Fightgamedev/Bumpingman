@@ -24,7 +24,9 @@ export type VoiceMilestoneId =
   | 'gaijin_gear_break'
   | 'gaijin_rage'
   | 'gaijin_weed'
-  | 'gaijin_train_warn';
+  | 'gaijin_train_warn'
+  | 'gaijin_fumble_recover'
+  | 'otaku_excited';
 
 interface SyllableSpec {
   f1: number;
@@ -315,6 +317,29 @@ const DEFAULT_CLIPS: Record<VoiceMilestoneId, VoiceClipDef> = {
       { ...VOWEL.a, pitch: 235, dur: 0.11 },
       { ...VOWEL.a, pitch: 290, dur: 0.16 },
       { ...VOWEL.o, pitch: 330, dur: 0.18 },
+    ],
+  },
+  gaijin_fumble_recover: {
+    jpTexts: ['ナイスファンブルリカバー！', '好球奪回！ナイスファンブルリカバー！'],
+    rate: 1.22,
+    pitch: 1.02,
+    duckSec: 1.15,
+    fallbackSyllables: [
+      { ...VOWEL.a, pitch: 215, dur: 0.1 },
+      { ...VOWEL.i, pitch: 255, dur: 0.1 },
+      { ...VOWEL.a, pitch: 295, dur: 0.14 },
+      { ...VOWEL.o, pitch: 340, dur: 0.22 },
+    ],
+  },
+  otaku_excited: {
+    jpTexts: ['最高だぁー！！推しが眩しい！！', '神ショットいただきー！！', '尊すぎて止まれねぇー！！'],
+    rate: 1.28,
+    pitch: 1.32,
+    duckSec: 0.95,
+    fallbackSyllables: [
+      { ...VOWEL.a, pitch: 280, dur: 0.1 },
+      { ...VOWEL.i, pitch: 340, dur: 0.12 },
+      { ...VOWEL.o, pitch: 385, dur: 0.2 },
     ],
   },
 };

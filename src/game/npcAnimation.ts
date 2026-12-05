@@ -9,7 +9,8 @@ export function updateNpcAnimation(
   delta: number,
   elapsed: number,
   playerPos: THREE.Vector3,
-  showIndicators: boolean
+  showIndicators: boolean,
+  stage2StripLevel = 0
 ): void {
   if (npc.aiState === 'knocked') {
     if (!npc.isSliced) {
@@ -106,10 +107,19 @@ export function updateNpcAnimation(
     npc.model.rightArm.rotation.x = -1.1 + Math.sin(elapsed * 14) * 0.35;
     npc.model.leftArm.rotation.x = swing * 0.9;
   } else if (npc.archetype === 'chikan_otoko') {
-    npc.model.head.rotation.y = Math.sin(elapsed * 6) * 0.45;
-    npc.model.rig.rotation.x = 0.16;
-    npc.model.leftArm.rotation.x = -0.55 + swing * 0.6;
-    npc.model.rightArm.rotation.x = -0.55 - swing * 0.6;
+    const hypeRate = 6 + stage2StripLevel * 2.2;
+    npc.model.head.rotation.y = Math.sin(elapsed * hypeRate) * (0.45 + stage2StripLevel * 0.06);
+    npc.model.rig.rotation.x = 0.16 + stage2StripLevel * 0.03;
+    npc.model.leftArm.rotation.x = -0.55 - stage2StripLevel * 0.18 + swing * 0.7;
+    npc.model.rightArm.rotation.x = -0.55 - stage2StripLevel * 0.18 - swing * 0.7;
+    if (npc.model.otakuHypeGroup) {
+      npc.model.otakuHypeGroup.visible = stage2StripLevel >= 1;
+      if (npc.model.otakuHypeGroup.visible) {
+        npc.model.otakuHypeGroup.rotation.y += delta * (4.5 + stage2StripLevel * 1.8);
+        const s = 1 + stage2StripLevel * 0.07 + Math.sin(elapsed * 14) * 0.14;
+        npc.model.otakuHypeGroup.scale.setScalar(s);
+      }
+    }
   } else if (npc.archetype === 'station_staff') {
     npc.model.rightArm.rotation.x = -0.65 + Math.sin(elapsed * 5 + npc.id) * 0.25;
     npc.model.leftArm.rotation.x = -swing * 0.75;

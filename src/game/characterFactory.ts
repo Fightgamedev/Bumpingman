@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import {
+  DrunkGearPiece,
   GaijinGearPiece,
   NPC_PROFILES,
   NpcArchetype,
   SamuraiArmorPiece,
+  Stage1ClothPiece,
+  Stage2ClothPiece,
 } from '../types/game';
 import { StationTextureSet } from './textures';
 
@@ -26,7 +29,13 @@ export interface ArticulatedCharacter {
   slashArc?: THREE.Mesh;
   dizzyStars?: THREE.Group;
   gaijinGear?: Record<GaijinGearPiece, THREE.Group>;
+  gaijinFootball?: THREE.Group;
   samuraiArmor?: Record<SamuraiArmorPiece, THREE.Group>;
+  stage1Clothes?: Record<Stage1ClothPiece, THREE.Group>;
+  stage2Clothes?: Record<Stage2ClothPiece, THREE.Group>;
+  stage2SetUnderwearPrint?: (index: number) => void;
+  drunkGear?: Record<DrunkGearPiece, THREE.Group>;
+  otakuHypeGroup?: THREE.Group;
   policeBlaster?: THREE.Group;
   indicatorRing?: THREE.Mesh;
   prop?: THREE.Group;
@@ -354,7 +363,9 @@ function createRealisticFace(
     sleeping?: boolean;
     surprisedMouth?: boolean;
   } = {}
-): void {
+): { glassesGroup?: THREE.Group } {
+  let glassesGroup: THREE.Group | undefined;
+
   // Sculpted Ears + Nose Bridge (breaks toy-sphere look immediately!)
   [-1, 1].forEach((side) => {
     const ear = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), skinMat);
@@ -415,12 +426,18 @@ function createRealisticFace(
     });
 
     if (options.glasses) {
+      glassesGroup = new THREE.Group();
       const rimMat = makeChromeMat(0x475569);
       [-0.066, 0.066].forEach((x) => {
         const rim = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.006, 6, 18), rimMat);
         rim.position.set(x, 0.022, 0.208);
-        headGroup.add(rim);
+        glassesGroup!.add(rim);
       });
+      const glassesBridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.005, 0.028, 4, 6), rimMat);
+      glassesBridge.rotation.z = Math.PI / 2;
+      glassesBridge.position.set(0, 0.026, 0.21);
+      glassesGroup.add(glassesBridge);
+      headGroup.add(glassesGroup);
     }
   }
 
@@ -461,11 +478,14 @@ function createRealisticFace(
       headGroup.add(b);
     });
   }
+
+  return { glassesGroup };
 }
 
 export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharacter {
   const root = new THREE.Group();
   const rig = new THREE.Group();
+  rig.scale.setScalar(0.92);
   root.add(rig);
 
   // Soft Ground Contact Shadow
@@ -482,8 +502,8 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
   root.add(shadow);
 
   const skinMat = makeSkinMat(0xebb894);
-  const jacketMat = makeFabricMat(0x1f2937, textures, { roughness: 0.72, sheen: 0.55 });
-  const trimMat = makeFabricMat(0x0ea5e9, textures, { roughness: 0.55, sheen: 0.65 });
+  const jacketMat = makeFabricMat(0x181e2c, textures, { roughness: 0.68, sheen: 0.55 });
+  const trimMat = makeFabricMat(0x38bdf8, textures, { roughness: 0.45, sheen: 0.7 });
   const shirtBackMat = makeFabricMat(0xffffff, textures, {
     map: textures.pigeonShirt,
     roughness: 0.85,
@@ -492,33 +512,71 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
     map: textures.camoShorts,
     roughness: 0.82,
   });
-  const shoeUpperMat = makeFabricMat(0x111827, textures, { roughness: 0.65 });
-  const soleMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 });
+  const shoeUpperMat = makeFabricMat(0xdc2626, textures, { roughness: 0.42, sheen: 0.45 });
+  const soleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.36 });
+  const sockMat = makeFabricMat(0xf8fafc, textures, { roughness: 0.72 });
+  const boxerMat = makeFabricMat(0xf8fafc, textures, { roughness: 0.72, sheen: 0.45 });
+  const heartRedMat = makeFabricMat(0xef4444, textures, { roughness: 0.45, sheen: 0.7 });
+  const bandaidMat = makeFabricMat(0xfda4af, textures, { roughness: 0.6 });
 
-  // Anatomically sculpted layered torso + jacket ribbed hem/collar
-  const torso = new THREE.Mesh(createAnatomicalTorsoGeo(0.32, 0.29, 0.39, 0.78, 0.6), jacketMat);
+  // Permanent Comedy Base Torso (bare chest w/ silly band-aids + heart boxers underneath!)
+  const torso = new THREE.Mesh(createAnatomicalTorsoGeo(0.305, 0.28, 0.37, 0.76, 0.58), skinMat);
   torso.position.y = 1.13;
   torso.castShadow = true;
   rig.add(torso);
 
-  // Neck + Ribbed collar + Waist hem cuff
+  // Comedy bare-back X-bandaid & soft belly button detail
+  const bandaidA = new THREE.Mesh(createRoundedBoxGeo(0.14, 0.036, 0.02, 0.01, 0.004), bandaidMat);
+  bandaidA.position.set(0.1, 1.24, -0.215);
+  bandaidA.rotation.z = 0.52;
+  const bandaidB = bandaidA.clone();
+  bandaidB.rotation.z = -0.52;
+  const chestStamp = new THREE.Mesh(createRoundedBoxGeo(0.16, 0.055, 0.02, 0.01, 0.004), bandaidMat);
+  chestStamp.position.set(-0.08, 1.26, 0.205);
+  chestStamp.rotation.z = -0.18;
+  rig.add(bandaidA, bandaidB, chestStamp);
+
+  // Comedy Red-Heart White Boxer Briefs underneath cargo shorts!
+  const boxerPelvis = new THREE.Mesh(createRoundedBoxGeo(0.61, 0.22, 0.36, 0.08, 0.025), boxerMat);
+  boxerPelvis.position.y = 0.67;
+  const boxerWaistband = new THREE.Mesh(createRoundedBoxGeo(0.62, 0.05, 0.37, 0.04, 0.01), heartRedMat);
+  boxerWaistband.position.y = 0.76;
+  rig.add(boxerPelvis, boxerWaistband);
+  // Giant red comedy hearts on back (-Z) & front (+Z) of boxers!
+  [-0.14, 0.14].forEach((hx) => {
+    const heartBack = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), heartRedMat);
+    heartBack.scale.set(1.15, 1.0, 0.35);
+    heartBack.position.set(hx, 0.66, -0.185);
+    const heartFront = heartBack.clone();
+    heartFront.position.set(hx, 0.66, 0.185);
+    rig.add(heartBack, heartFront);
+  });
+
+  // Neck
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.098, 0.15, 12), skinMat);
   neck.position.y = 1.53;
+  rig.add(neck);
+
+  // --- DETACHABLE JACKET LAYER ---
+  const jacketGroup = new THREE.Group();
+  const jacketShell = new THREE.Mesh(createAnatomicalTorsoGeo(0.325, 0.295, 0.395, 0.78, 0.61), jacketMat);
+  jacketShell.position.y = 1.13;
+  jacketShell.castShadow = true;
   const collarTrim = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.025, 8, 18), trimMat);
   collarTrim.rotation.x = Math.PI / 2;
   collarTrim.position.y = 1.49;
-  const waistRib = new THREE.Mesh(new THREE.CylinderGeometry(0.325, 0.315, 0.08, 16), trimMat);
-  waistRib.scale.set(1, 1, 0.62);
+  const waistRib = new THREE.Mesh(new THREE.CylinderGeometry(0.328, 0.318, 0.08, 16), trimMat);
+  waistRib.scale.set(1, 1, 0.63);
   waistRib.position.y = 0.77;
-  rig.add(neck, collarTrim, waistRib);
-
   // Crisp Pigeon graphic back panel (-Z faces chase camera when running -Z!)
   const backPrint = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.48), shirtBackMat);
   backPrint.rotation.y = Math.PI;
-  backPrint.position.set(0, 1.13, -0.245);
-  rig.add(backPrint);
+  backPrint.position.set(0, 1.13, -0.252);
+  jacketGroup.add(jacketShell, collarTrim, waistRib, backPrint);
+  rig.add(jacketGroup);
 
-  // Cargo shorts pelvis + belt + side pockets
+  // --- DETACHABLE CARGO SHORTS LAYER ---
+  const shortsPelvisGroup = new THREE.Group();
   const pelvis = new THREE.Mesh(createRoundedBoxGeo(0.66, 0.25, 0.4, 0.08, 0.03), shortsMat);
   pelvis.position.y = 0.67;
   pelvis.castShadow = true;
@@ -527,25 +585,49 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
     makeLeatherMat(0x0f172a, 0.35)
   );
   belt.position.y = 0.75;
-  rig.add(pelvis, belt);
+  shortsPelvisGroup.add(pelvis, belt);
+  rig.add(shortsPelvisGroup);
 
-  // Sculpted Realistic Head + Backwards Stitched Snapback Cap
+  // Sculpted Realistic Head + Wild Bed-Head Hair + Detachable Backwards Snapback Cap
   const head = new THREE.Group();
-  head.position.set(0, 1.72, 0);
+  head.position.set(0, 1.69, 0);
+  head.scale.setScalar(0.86);
   const skull = new THREE.Mesh(createAnatomicalHeadGeo(0.22), skinMat);
   skull.castShadow = true;
   head.add(skull);
   createRealisticFace(head, skinMat, { browsAngry: true });
 
+  // Funny goofy bed-head spikes revealed when cap flies off!
+  const wildHairGroup = new THREE.Group();
+  const goofyHairMat = new THREE.MeshStandardMaterial({ color: 0x1e1b18, roughness: 0.72 });
+  const hairBase = new THREE.Mesh(
+    new THREE.SphereGeometry(0.224, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    goofyHairMat
+  );
+  hairBase.scale.set(0.95, 1, 1.05);
+  hairBase.position.y = 0.035;
+  wildHairGroup.add(hairBase);
+  for (let s = 0; s < 6; s++) {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.16, 6), goofyHairMat);
+    const angle = (s / 6) * Math.PI * 2;
+    spike.position.set(Math.sin(angle) * 0.08, 0.25 + (s % 2) * 0.04, Math.cos(angle) * 0.08);
+    spike.rotation.z = -Math.sin(angle) * 0.45;
+    spike.rotation.x = Math.cos(angle) * 0.45;
+    wildHairGroup.add(spike);
+  }
+  wildHairGroup.visible = false;
+  head.add(wildHairGroup);
+
+  const capGroup = new THREE.Group();
   const capMat = makeFabricMat(0x0f172a, textures, { roughness: 0.78 });
   const capDome = new THREE.Mesh(
-    new THREE.SphereGeometry(0.225, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    new THREE.SphereGeometry(0.228, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
     capMat
   );
-  capDome.scale.set(0.95, 1, 1.05);
+  capDome.scale.set(0.96, 1, 1.06);
   capDome.position.y = 0.045;
   capDome.rotation.x = -0.18;
-  head.add(capDome);
+  capGroup.add(capDome);
 
   const capBrim = new THREE.Mesh(
     new THREE.CylinderGeometry(0.21, 0.23, 0.028, 16, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
@@ -554,26 +636,35 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
   capBrim.position.set(0, 0.06, -0.19);
   capBrim.rotation.y = Math.PI;
   capBrim.rotation.x = 0.12;
-  head.add(capBrim);
+  capGroup.add(capBrim);
 
   const capBadge = new THREE.Mesh(
     createRoundedBoxGeo(0.1, 0.055, 0.025, 0.015, 0.005),
     trimMat
   );
   capBadge.position.set(0, 0.13, -0.22);
-  head.add(capBadge);
+  capGroup.add(capBadge);
+  head.add(capGroup);
   rig.add(head);
 
+  const armSleeves: THREE.Group[] = [];
   const makeArm = (side: number, hasWatch: boolean) => {
     const armPivot = new THREE.Group();
     armPivot.position.set(side * 0.43, 1.41, 0);
 
-    const shoulderBall = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 10), jacketMat);
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.105, 0.24, 12), jacketMat);
-    sleeve.position.y = -0.11;
+    // Permanent bare upper arm underneath sleeve
+    const bareUpperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.2, 6, 10), skinMat);
+    bareUpperArm.position.y = -0.11;
     const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.28, 6, 12), skinMat);
     forearm.position.y = -0.35;
     forearm.castShadow = true;
+
+    const sleeveWrap = new THREE.Group();
+    const shoulderBall = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 10), jacketMat);
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.105, 0.24, 12), jacketMat);
+    sleeve.position.y = -0.11;
+    sleeveWrap.add(shoulderBall, sleeve);
+    armSleeves.push(sleeveWrap);
 
     // Realistic sculpted palm + thumb
     const hand = new THREE.Mesh(createRoundedBoxGeo(0.085, 0.11, 0.065, 0.03, 0.014), skinMat);
@@ -581,7 +672,7 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
     const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.04, 4, 6), skinMat);
     thumb.position.set(-side * 0.045, -0.53, 0.035);
     thumb.rotation.z = side * 0.55;
-    armPivot.add(shoulderBall, sleeve, forearm, hand, thumb);
+    armPivot.add(bareUpperArm, sleeveWrap, forearm, hand, thumb);
 
     if (hasWatch) {
       const watchStrap = new THREE.Mesh(
@@ -603,51 +694,113 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
   const leftArm = makeArm(-1, true);
   const rightArm = makeArm(1, false);
 
+  const legShortsWraps: THREE.Group[] = [];
   const makeLeg = (side: number) => {
     const legPivot = new THREE.Group();
     legPivot.position.set(side * 0.19, 0.62, 0);
 
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.138, 0.12, 0.3, 12), shortsMat);
-    thigh.position.y = -0.14;
-    const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.072, 0.26, 12), skinMat);
-    calf.position.y = -0.4;
+    // Bare skin thigh underneath shorts + white boxer leg cuff
+    const bareThigh = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.095, 0.3, 12), skinMat);
+    bareThigh.position.y = -0.14;
+    const boxerLegCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.116, 0.12, 12), boxerMat);
+    boxerLegCuff.position.y = -0.06;
 
-    // Layered running sneaker (mesh upper + heel tab + sculpted midsole)
-    const shoeUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.15, 6, 10), shoeUpperMat);
+    const shortsThighWrap = new THREE.Group();
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.122, 0.3, 12), shortsMat);
+    thigh.position.y = -0.14;
+    shortsThighWrap.add(thigh);
+    legShortsWraps.push(shortsThighWrap);
+
+    const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.072, 0.22, 12), skinMat);
+    calf.position.y = -0.37;
+
+    // Crisp white crew socks visible above red/white sneakers
+    const crewSock = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.084, 0.13, 12), sockMat);
+    crewSock.position.y = -0.49;
+
+    // Vivid red running sneaker with white collar/tongue accent & crisp white midsole
+    const shoeUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.086, 0.155, 6, 10), shoeUpperMat);
     shoeUpper.rotation.x = Math.PI / 2;
-    shoeUpper.position.set(0, -0.54, 0.055);
+    shoeUpper.position.set(0, -0.545, 0.055);
     shoeUpper.castShadow = true;
 
     const midsole = new THREE.Mesh(
-      createRoundedBoxGeo(0.195, 0.052, 0.33, 0.04, 0.015),
+      createRoundedBoxGeo(0.198, 0.056, 0.335, 0.04, 0.015),
       soleMat
     );
     midsole.position.set(0, -0.602, 0.048);
 
-    const heelTab = new THREE.Mesh(
-      createRoundedBoxGeo(0.14, 0.08, 0.05, 0.02, 0.008),
-      makeFabricMat(0xef4444, textures)
+    const collarAccent = new THREE.Mesh(
+      createRoundedBoxGeo(0.145, 0.068, 0.07, 0.025, 0.008),
+      soleMat
     );
-    heelTab.position.set(0, -0.52, -0.09);
+    collarAccent.position.set(0, -0.51, -0.075);
 
-    legPivot.add(thigh, calf, shoeUpper, midsole, heelTab);
+    legPivot.add(bareThigh, boxerLegCuff, shortsThighWrap, calf, crewSock, shoeUpper, midsole, collarAccent);
     rig.add(legPivot);
     return legPivot;
   };
   const leftLeg = makeLeg(-1);
   const rightLeg = makeLeg(1);
 
-  return { root, rig, head, torso, leftArm, rightArm, leftLeg, rightLeg };
+  const capControllerGroup = new THREE.Group();
+  let _capVisible = true;
+  Object.defineProperty(capControllerGroup, 'visible', {
+    get: () => _capVisible,
+    set: (v: boolean) => {
+      _capVisible = v;
+      capGroup.visible = v;
+      wildHairGroup.visible = !v;
+    },
+  });
+
+  const jacketControllerGroup = new THREE.Group();
+  let _jacketVisible = true;
+  Object.defineProperty(jacketControllerGroup, 'visible', {
+    get: () => _jacketVisible,
+    set: (v: boolean) => {
+      _jacketVisible = v;
+      jacketGroup.visible = v;
+      for (const s of armSleeves) s.visible = v;
+    },
+  });
+
+  const shortsControllerGroup = new THREE.Group();
+  let _shortsVisible = true;
+  Object.defineProperty(shortsControllerGroup, 'visible', {
+    get: () => _shortsVisible,
+    set: (v: boolean) => {
+      _shortsVisible = v;
+      shortsPelvisGroup.visible = v;
+      for (const w of legShortsWraps) w.visible = v;
+    },
+  });
+
+  return {
+    root,
+    rig,
+    head,
+    torso,
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+    stage1Clothes: {
+      cap: capControllerGroup,
+      jacket: jacketControllerGroup,
+      shorts: shortsControllerGroup,
+    },
+  };
 }
 
 export function buildSchoolKidModel(textures: StationTextureSet): ArticulatedCharacter {
   const root = new THREE.Group();
   const rig = new THREE.Group();
-  rig.scale.setScalar(0.9); // Nimble Kawaii Schoolgirl silhouette
+  rig.scale.setScalar(0.86); // Balanced kawaii scale so head never clips train roof
   root.add(rig);
 
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.3, 1.3),
+    new THREE.PlaneGeometry(1.25, 1.25),
     new THREE.MeshBasicMaterial({
       map: textures.contactShadow,
       transparent: true,
@@ -659,107 +812,314 @@ export function buildSchoolKidModel(textures: StationTextureSet): ArticulatedCha
   root.add(shadow);
 
   const skinMat = makeSkinMat(0xf4cbb0);
-  const blouseMat = makeFabricMat(0xffffff, textures, {
-    roughness: 0.65,
-    sheen: 0.65,
-    sheenColor: 0xfce7f3,
+  const sailorWhiteMat = makeFabricMat(0xf8fafc, textures, {
+    roughness: 0.56,
+    sheen: 0.6,
+    sheenColor: 0xbae6fd,
   });
-  const sailorPinkMat = makeFabricMat(0xec4899, textures, {
-    roughness: 0.45,
+  const navyMat = makeFabricMat(0x1e3a8a, textures, {
+    roughness: 0.52,
+    sheen: 0.65,
+    sheenColor: 0x93c5fd,
+  });
+  const crimsonMat = makeFabricMat(0xdc2626, textures, {
+    roughness: 0.34,
+    sheen: 0.85,
+    sheenColor: 0xfca5a5,
+  });
+  const bikiniBlueMat = makeFabricMat(0x0284c7, textures, {
+    roughness: 0.3,
+    sheen: 0.9,
+    sheenColor: 0x7dd3fc,
+  });
+  const bikiniTrimMat = makeFabricMat(0xf8fafc, textures, { roughness: 0.4 });
+  const pinkHeartMat = makeFabricMat(0xf472b6, textures, {
+    roughness: 0.36,
     sheen: 0.85,
     sheenColor: 0xfbcfe8,
   });
-  const skirtMat = makeFabricMat(0x312e81, textures, {
-    roughness: 0.68,
-    sheen: 0.6,
-    sheenColor: 0xf472b6,
-  });
-  const ribbonMat = makeFabricMat(0xf43f5e, textures, {
+  const hotHeartMat = makeFabricMat(0xf43f5e, textures, {
     roughness: 0.3,
     sheen: 0.9,
     sheenColor: 0xfda4af,
   });
-  const loaferMat = makeLeatherMat(0x3f1d1d, 0.18);
-  const sockMat = makeFabricMat(0xfdf2f8, textures, { roughness: 0.78 });
-  const wristbandMat = makeEmissiveMat(0xf472b6, 0xec4899, 0.45, 0.35, 0.1);
+  const printTextures = [
+    textures.underwearDuckYellow,
+    textures.underwearMouseMint,
+    textures.underwearStarLavender,
+    textures.underwearBerryCoral,
+  ];
+  const printTrimColors = [0xfacc15, 0x34d399, 0xc084fc, 0xfb7185];
+  const cutePrintMat = makeFabricMat(0xffffff, textures, {
+    map: printTextures[0],
+    roughness: 0.42,
+    sheen: 0.72,
+    sheenColor: 0xfdf2f8,
+  });
+  const cuteTrimMat = makeFabricMat(printTrimColors[0], textures, { roughness: 0.4 });
 
-  // Kawaii Sailor Blouse + Pink Collar + Silk Ribbon Bow
-  const torso = new THREE.Mesh(createAnatomicalTorsoGeo(0.25, 0.22, 0.31, 0.7, 0.56), blouseMat);
+  const loaferMat = makeLeatherMat(0x271911, 0.2);
+  const sockMat = makeFabricMat(0xf8fafc, textures, { roughness: 0.76 });
+  const packMat = makeFabricMat(0x1e293b, textures, { roughness: 0.58 });
+  const crestMat = new THREE.MeshStandardMaterial({
+    map: textures.schoolCrest,
+    roughness: 0.4,
+  });
+  const wristbandMat = makeEmissiveMat(0xf472b6, 0xec4899, 0.35, 0.35, 0.1);
+
+  // Permanent Slender Base Body
+  const torso = new THREE.Mesh(createAnatomicalTorsoGeo(0.242, 0.212, 0.3, 0.7, 0.55), skinMat);
   torso.position.y = 1.11;
   torso.castShadow = true;
   rig.add(torso);
 
+  const barePelvis = new THREE.Mesh(createRoundedBoxGeo(0.495, 0.2, 0.305, 0.08, 0.024), skinMat);
+  barePelvis.position.y = 0.68;
+  rig.add(barePelvis);
+
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.084, 0.13, 12), skinMat);
   neck.position.y = 1.48;
-  const collar = new THREE.Mesh(createRoundedBoxGeo(0.46, 0.12, 0.34, 0.04, 0.015), sailorPinkMat);
-  collar.position.set(0, 1.39, -0.01);
-  const collarStripe = new THREE.Mesh(
-    createRoundedBoxGeo(0.48, 0.024, 0.35, 0.02, 0.005),
-    blouseMat
+  rig.add(neck);
+
+  // --- LAYER 6 (DEEPEST COMEDY BASE): MULTI-COLOR CUTE PATTERNED UNDERWEAR (DUCK / MOUSE / STAR / BERRY) ---
+  const cutePrintsGroup = new THREE.Group();
+  const cuteTopBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.272, 0.268, 0.145, 18),
+    cutePrintMat
   );
-  collarStripe.position.set(0, 1.35, -0.01);
+  cuteTopBand.scale.set(1.06, 1, 0.61);
+  cuteTopBand.position.y = 1.235;
+  const cuteTopTrim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.276, 0.276, 0.025, 18),
+    cuteTrimMat
+  );
+  cuteTopTrim.scale.set(1.06, 1, 0.61);
+  cuteTopTrim.position.y = 1.305;
+  const cuteBottom = new THREE.Mesh(
+    createRoundedBoxGeo(0.515, 0.165, 0.325, 0.08, 0.02),
+    cutePrintMat
+  );
+  cuteBottom.position.y = 0.69;
+  const cuteWaistTrim = new THREE.Mesh(
+    createRoundedBoxGeo(0.525, 0.03, 0.335, 0.04, 0.01),
+    cuteTrimMat
+  );
+  cuteWaistTrim.position.y = 0.758;
+  // Cute bow on back (-Z) so pattern color & mascot pop immediately from chase cam
+  const cuteBackBow = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), cuteTrimMat);
+  cuteBackBow.position.set(0, 0.758, -0.174);
+  cutePrintsGroup.add(cuteTopBand, cuteTopTrim, cuteBottom, cuteWaistTrim, cuteBackBow);
+  rig.add(cutePrintsGroup);
 
-  const bowCenter = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 10), ribbonMat);
-  bowCenter.position.set(0, 1.29, 0.19);
-  const bowL = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.13, 8), ribbonMat);
+  // --- LAYER 5: PINK HEART UNDERWEAR (over cute prints) ---
+  const pinkHeartGroup = new THREE.Group();
+  const pinkTopBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.278, 0.274, 0.155, 18),
+    pinkHeartMat
+  );
+  pinkTopBand.scale.set(1.06, 1, 0.625);
+  pinkTopBand.position.y = 1.24;
+  const pinkBottom = new THREE.Mesh(
+    createRoundedBoxGeo(0.524, 0.172, 0.334, 0.08, 0.022),
+    pinkHeartMat
+  );
+  pinkBottom.position.y = 0.695;
+  const pinkTrim = new THREE.Mesh(
+    createRoundedBoxGeo(0.532, 0.03, 0.342, 0.04, 0.01),
+    bikiniTrimMat
+  );
+  pinkTrim.position.y = 0.762;
+  pinkHeartGroup.add(pinkTopBand, pinkBottom, pinkTrim);
+
+  // Crisp 3D Red/Hot-Pink Hearts on Back (-Z) and Front (+Z)!
+  [-1, 1].forEach((faceZ) => {
+    const zPos = faceZ * 0.175;
+    [-0.032, 0.032].forEach((lx) => {
+      const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), hotHeartMat);
+      lobe.scale.set(1, 1, 0.42);
+      lobe.position.set(lx, 0.695, zPos);
+      pinkHeartGroup.add(lobe);
+    });
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.056, 0.075, 10), hotHeartMat);
+    tip.rotation.x = Math.PI;
+    tip.scale.set(1, 1, 0.42);
+    tip.position.set(0, 0.65, zPos);
+    pinkHeartGroup.add(tip);
+
+    // Mini heart on top band back/front
+    const topHeart = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), hotHeartMat);
+    topHeart.scale.set(1.15, 0.95, 0.4);
+    topHeart.position.set(0, 1.24, faceZ * 0.176);
+    pinkHeartGroup.add(topHeart);
+  });
+  rig.add(pinkHeartGroup);
+
+  // --- LAYER 4: BLUE BIKINI (revealed when Sailor Uniform falls off!) ---
+  const blueBikiniGroup = new THREE.Group();
+  const bikiniBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.285, 0.281, 0.16, 18),
+    bikiniBlueMat
+  );
+  bikiniBand.scale.set(1.06, 1, 0.635);
+  bikiniBand.position.y = 1.245;
+  blueBikiniGroup.add(bikiniBand);
+
+  [-0.09, 0.09].forEach((bx) => {
+    const cup = new THREE.Mesh(new THREE.SphereGeometry(0.098, 12, 10), bikiniBlueMat);
+    cup.scale.set(1.05, 0.95, 0.66);
+    cup.position.set(bx, 1.245, 0.12);
+    const halterStrap = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.22, 4, 8), bikiniBlueMat);
+    halterStrap.position.set(bx * 0.75, 1.385, -0.02);
+    halterStrap.rotation.x = 0.48;
+    halterStrap.rotation.z = bx < 0 ? -0.18 : 0.18;
+    blueBikiniGroup.add(cup, halterStrap);
+  });
+  const backTieKnot = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), bikiniTrimMat);
+  backTieKnot.position.set(0, 1.245, -0.186);
+  [-1, 1].forEach((s) => {
+    const tieTail = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.095, 4, 6), bikiniTrimMat);
+    tieTail.position.set(s * 0.036, 1.185, -0.19);
+    tieTail.rotation.z = s * 0.4;
+    const hipBow = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 8), bikiniTrimMat);
+    hipBow.position.set(s * 0.278, 0.745, -0.02);
+    blueBikiniGroup.add(tieTail, hipBow);
+  });
+  const bikiniBottom = new THREE.Mesh(
+    createRoundedBoxGeo(0.532, 0.178, 0.344, 0.08, 0.024),
+    bikiniBlueMat
+  );
+  bikiniBottom.position.y = 0.7;
+  const bikiniWaistTrim = new THREE.Mesh(
+    createRoundedBoxGeo(0.542, 0.032, 0.352, 0.04, 0.01),
+    bikiniTrimMat
+  );
+  bikiniWaistTrim.position.y = 0.768;
+  blueBikiniGroup.add(bikiniBottom, bikiniWaistTrim);
+  rig.add(blueBikiniGroup);
+
+  // --- LAYER 3: ORIGINAL SHINJUKU HIGH KAWAII SAILOR UNIFORM (Blouse, Collar + Twin Stripes, Crimson Bow, Pleated Skirt) ---
+  const uniformTorsoGroup = new THREE.Group();
+  const blouse = new THREE.Mesh(
+    createAnatomicalTorsoGeo(0.264, 0.236, 0.328, 0.68, 0.59),
+    sailorWhiteMat
+  );
+  blouse.position.y = 1.11;
+  blouse.castShadow = true;
+
+  const sailorCollar = new THREE.Mesh(
+    createRoundedBoxGeo(0.49, 0.135, 0.355, 0.04, 0.015),
+    navyMat
+  );
+  sailorCollar.position.set(0, 1.38, -0.01);
+  // Crisp twin white sailor stripes on the back collar flap (-Z)!
+  const collarBackFlap = new THREE.Mesh(
+    createRoundedBoxGeo(0.42, 0.22, 0.04, 0.02, 0.008),
+    navyMat
+  );
+  collarBackFlap.position.set(0, 1.3, -0.175);
+  const collarStripe1 = new THREE.Mesh(
+    createRoundedBoxGeo(0.39, 0.02, 0.046, 0.01, 0.004),
+    sailorWhiteMat
+  );
+  collarStripe1.position.set(0, 1.24, -0.178);
+  const collarStripe2 = collarStripe1.clone();
+  collarStripe2.position.y = 1.28;
+
+  // Crimson silk front sailor ribbon bow
+  const bowCenter = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 10), crimsonMat);
+  bowCenter.position.set(0, 1.27, 0.195);
+  const bowL = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.125, 8), crimsonMat);
   bowL.rotation.z = Math.PI / 2;
-  bowL.position.set(-0.075, 1.29, 0.19);
-  const bowR = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.13, 8), ribbonMat);
+  bowL.position.set(-0.072, 1.26, 0.195);
+  const bowR = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.125, 8), crimsonMat);
   bowR.rotation.z = -Math.PI / 2;
-  bowR.position.set(0.075, 1.29, 0.19);
-  rig.add(neck, collar, collarStripe, bowCenter, bowL, bowR);
+  bowR.position.set(0.072, 1.26, 0.195);
+  const bowTailL = new THREE.Mesh(createRoundedBoxGeo(0.042, 0.14, 0.018, 0.01, 0.004), crimsonMat);
+  bowTailL.position.set(-0.04, 1.18, 0.2);
+  bowTailL.rotation.z = -0.18;
+  const bowTailR = bowTailL.clone();
+  bowTailR.position.set(0.04, 1.18, 0.2);
+  bowTailR.rotation.z = 0.18;
 
-  // Cute Pastel Pink Backpack w/ Bunny Ears & Glowing Star Charm (facing chase camera -Z)
-  const packMat = makeFabricMat(0xf472b6, textures, { roughness: 0.55, sheen: 0.75 });
-  const packBody = new THREE.Mesh(createRoundedBoxGeo(0.42, 0.46, 0.22, 0.09, 0.03), packMat);
-  packBody.position.set(0, 1.12, -0.25);
+  const pleatedSkirt = new THREE.Mesh(
+    createPleatedSkirtGeo(0.255, 0.455, 0.42, 18),
+    navyMat
+  );
+  pleatedSkirt.position.y = 0.635;
+  pleatedSkirt.castShadow = true;
+  const skirtHemStripe = new THREE.Mesh(
+    createPleatedSkirtGeo(0.435, 0.46, 0.032, 18),
+    sailorWhiteMat
+  );
+  skirtHemStripe.position.y = 0.45;
+
+  uniformTorsoGroup.add(
+    blouse,
+    sailorCollar,
+    collarBackFlap,
+    collarStripe1,
+    collarStripe2,
+    bowCenter,
+    bowL,
+    bowR,
+    bowTailL,
+    bowTailR,
+    pleatedSkirt,
+    skirtHemStripe
+  );
+  rig.add(uniformTorsoGroup);
+
+  // --- LAYER 2: ORIGINAL VARSITY BACKPACK WITH SHINJUKU CREST & PLUSH BUNNY CHARM ---
+  const backpackGroup = new THREE.Group();
+  const packBody = new THREE.Mesh(
+    createRoundedBoxGeo(0.42, 0.48, 0.21, 0.06, 0.022),
+    packMat
+  );
+  packBody.position.set(0, 1.12, -0.255);
   packBody.castShadow = true;
   const packPocket = new THREE.Mesh(
-    createRoundedBoxGeo(0.32, 0.22, 0.08, 0.05, 0.015),
-    makeFabricMat(0xfce7f3, textures, { roughness: 0.6 })
+    createRoundedBoxGeo(0.32, 0.22, 0.08, 0.04, 0.015),
+    navyMat
   );
-  packPocket.position.set(0, 1.04, -0.35);
-
-  // Cute bunny ears on top of the backpack
-  [-0.085, 0.085].forEach((ex) => {
-    const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.14, 6, 10), packMat);
-    ear.position.set(ex, 1.4, -0.24);
-    ear.rotation.z = ex < 0 ? 0.18 : -0.18;
-    const innerEar = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.1, 4, 8), blouseMat);
-    innerEar.position.set(ex, 1.4, -0.26);
-    innerEar.rotation.z = ex < 0 ? 0.18 : -0.18;
-    rig.add(ear, innerEar);
+  packPocket.position.set(0, 1.0, -0.355);
+  const packCrestPatch = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16), crestMat);
+  packCrestPatch.rotation.y = Math.PI;
+  packCrestPatch.position.set(0, 1.24, -0.362);
+  const reflectorStrip = new THREE.Mesh(
+    createRoundedBoxGeo(0.28, 0.032, 0.02, 0.01, 0.004),
+    makeEmissiveMat(0xfef08a, 0xfacc15, 0.55, 0.2, 0.3)
+  );
+  reflectorStrip.position.set(0, 0.96, -0.4);
+  // Cute pink-white bunny keychain hanging off side of backpack
+  const charmHead = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), sailorWhiteMat);
+  charmHead.position.set(0.22, 0.92, -0.34);
+  [-0.022, 0.022].forEach((ex) => {
+    const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.065, 4, 6), pinkHeartMat);
+    ear.position.set(0.22 + ex, 0.99, -0.34);
+    backpackGroup.add(ear);
   });
+  [-0.14, 0.14].forEach((sx) => {
+    const strap = new THREE.Mesh(
+      createRoundedBoxGeo(0.065, 0.42, 0.04, 0.02, 0.008),
+      packMat
+    );
+    strap.position.set(sx, 1.18, 0.12);
+    backpackGroup.add(strap);
+  });
+  backpackGroup.add(packBody, packPocket, packCrestPatch, reflectorStrip, charmHead);
+  rig.add(backpackGroup);
 
-  // Glowing star/heart charm dangling from backpack
-  const charm = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.06, 0),
-    makeEmissiveMat(0xfef08a, 0xfde047, 0.9, 0.2, 0.2)
-  );
-  charm.position.set(0.18, 0.92, -0.37);
-  rig.add(packBody, packPocket, charm);
-
-  // Pleated Skirt + Pink Waistband
-  const skirt = new THREE.Mesh(createPleatedSkirtGeo(0.24, 0.44, 0.39, 18), skirtMat);
-  skirt.position.y = 0.66;
-  skirt.castShadow = true;
-  const skirtTrim = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.245, 0.255, 0.06, 18),
-    sailorPinkMat
-  );
-  skirtTrim.position.y = 0.83;
-  rig.add(skirt, skirtTrim);
-
-  // Cute Kawaii Head + Rosy Blush + Cat-Ear Headband + Flowing Twin-Tails
+  // Cute Kawaii Head + Rosy Blush + Flowing Twin-Tails + Pink Scrunchies
   const head = new THREE.Group();
-  head.position.set(0, 1.66, 0);
+  head.position.set(0, 1.63, 0);
+  head.scale.setScalar(0.86);
   const skull = new THREE.Mesh(createAnatomicalHeadGeo(0.215), skinMat);
   skull.castShadow = true;
   head.add(skull);
   createRealisticFace(head, skinMat, { blush: true, browsAngry: false });
 
   const hairMat = new THREE.MeshPhysicalMaterial({
-    color: 0x2e1065, // Rich plum-chestnut anime hair sheen
+    color: 0x2e1065,
     roughness: 0.38,
     metalness: 0.05,
     sheen: 0.8,
@@ -774,7 +1134,6 @@ export function buildSchoolKidModel(textures: StationTextureSet): ArticulatedCha
   hairCap.position.y = 0.032;
   head.add(hairCap);
 
-  // Side bangs + Twin-Tails + Pink Ribbons
   [-1, 1].forEach((side) => {
     const bang = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.18, 6, 8), hairMat);
     bang.position.set(side * 0.165, -0.04, 0.07);
@@ -785,36 +1144,71 @@ export function buildSchoolKidModel(textures: StationTextureSet): ArticulatedCha
     tail.rotation.z = side * 0.34;
     tail.rotation.x = -0.35;
 
-    const scrunchie = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.022, 8, 14), ribbonMat);
+    const scrunchie = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.022, 8, 14), pinkHeartMat);
     scrunchie.position.set(side * 0.19, 0.1, -0.07);
     scrunchie.rotation.y = side * 0.5;
 
-    // Cute kitty-ear headband
-    const catEar = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.11, 4), sailorPinkMat);
-    catEar.position.set(side * 0.125, 0.24, 0.02);
-    catEar.rotation.z = -side * 0.22;
-
-    head.add(bang, tail, scrunchie, catEar);
+    head.add(bang, tail, scrunchie);
   });
   rig.add(head);
 
+  const uniformArmSleeves: THREE.Group[] = [];
+  let phoneGroup = new THREE.Group();
   const makeArm = (side: number) => {
     const armPivot = new THREE.Group();
     armPivot.position.set(side * 0.34, 1.37, 0);
 
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.076, 0.38, 12), blouseMat);
-    sleeve.position.y = -0.18;
+    const bareUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.18, 6, 10), skinMat);
+    bareUpper.position.y = -0.11;
+    const bareForearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.054, 0.2, 6, 10), skinMat);
+    bareForearm.position.y = -0.32;
+
+    // Sailor short-sleeve puff wraps (toggled with uniform!)
+    const sleeveWrap = new THREE.Group();
+    const sleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.078, 0.22, 12),
+      sailorWhiteMat
+    );
+    sleeve.position.y = -0.11;
     sleeve.castShadow = true;
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.042, 12), sailorPinkMat);
-    cuff.position.y = -0.38;
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.036, 12), navyMat);
+    cuff.position.y = -0.22;
+    sleeveWrap.add(sleeve, cuff);
+    uniformArmSleeves.push(sleeveWrap);
+
     const wristBand = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.066, 0.066, 0.055, 12),
+      new THREE.CylinderGeometry(0.06, 0.06, 0.048, 12),
       wristbandMat
     );
     wristBand.position.y = -0.42;
     const hand = new THREE.Mesh(createRoundedBoxGeo(0.072, 0.09, 0.055, 0.025, 0.012), skinMat);
     hand.position.y = -0.5;
-    armPivot.add(sleeve, cuff, wristBand, hand);
+    armPivot.add(bareUpper, bareForearm, sleeveWrap, wristBand, hand);
+
+    // --- LAYER 1: KAWAII GLOWING SMARTPHONE IN RIGHT HAND (always checking phone!) ---
+    if (side === 1) {
+      phoneGroup = new THREE.Group();
+      const phoneCase = new THREE.Mesh(
+        createRoundedBoxGeo(0.105, 0.185, 0.024, 0.015, 0.005),
+        pinkHeartMat
+      );
+      const phoneScreen = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.086, 0.16),
+        makeEmissiveMat(0x7dd3fc, 0x38bdf8, 1.45, 0.08, 0.1)
+      );
+      phoneScreen.position.z = 0.014;
+      const phoneScreenBack = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.055, 0.055),
+        makeEmissiveMat(0xfbcfe8, 0xf472b6, 0.9, 0.2, 0.1)
+      );
+      phoneScreenBack.rotation.y = Math.PI;
+      phoneScreenBack.position.set(0, 0.03, -0.014);
+      phoneGroup.add(phoneCase, phoneScreen, phoneScreenBack);
+      phoneGroup.position.set(-0.02, -0.54, 0.09);
+      phoneGroup.rotation.x = -0.78;
+      armPivot.add(phoneGroup);
+    }
+
     rig.add(armPivot);
     return armPivot;
   };
@@ -825,29 +1219,70 @@ export function buildSchoolKidModel(textures: StationTextureSet): ArticulatedCha
     const legPivot = new THREE.Group();
     legPivot.position.set(side * 0.145, 0.6, 0);
 
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.072, 0.24, 12), skinMat);
-    thigh.position.y = -0.11;
-    const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.064, 0.29, 12), sockMat);
-    sock.position.y = -0.37;
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.072, 0.26, 12), skinMat);
+    thigh.position.y = -0.12;
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.058, 0.16, 12), skinMat);
+    shin.position.y = -0.3;
+    const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.06, 0.18, 12), sockMat);
+    sock.position.y = -0.43;
     sock.castShadow = true;
-    const loafer = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.125, 6, 10), loaferMat);
-    loafer.rotation.x = Math.PI / 2;
-    loafer.position.set(0, -0.55, 0.045);
+    const sockStripe = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.024, 12), navyMat);
+    sockStripe.position.y = -0.36;
+    const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.125, 6, 10), loaferMat);
+    shoe.rotation.x = Math.PI / 2;
+    shoe.position.set(0, -0.55, 0.045);
 
-    legPivot.add(thigh, sock, loafer);
+    legPivot.add(thigh, shin, sock, sockStripe, shoe);
     rig.add(legPivot);
     return legPivot;
   };
   const leftLeg = makeLeg(-1);
   const rightLeg = makeLeg(1);
 
-  return { root, rig, head, torso, leftArm, rightArm, leftLeg, rightLeg };
+  const uniformControllerGroup = new THREE.Group();
+  let _uniformVisible = true;
+  Object.defineProperty(uniformControllerGroup, 'visible', {
+    get: () => _uniformVisible,
+    set: (v: boolean) => {
+      _uniformVisible = v;
+      uniformTorsoGroup.visible = v;
+      for (const s of uniformArmSleeves) s.visible = v;
+    },
+  });
+
+  const stage2SetUnderwearPrint = (index: number) => {
+    const idx = ((index % printTextures.length) + printTextures.length) % printTextures.length;
+    cutePrintMat.map = printTextures[idx];
+    cutePrintMat.color.setHex(0xffffff);
+    cutePrintMat.needsUpdate = true;
+    cuteTrimMat.color.setHex(printTrimColors[idx]);
+  };
+
+  return {
+    root,
+    rig,
+    head,
+    torso,
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+    stage2Clothes: {
+      phone: phoneGroup,
+      backpack: backpackGroup,
+      uniform: uniformControllerGroup,
+      blue_bikini: blueBikiniGroup,
+      pink_heart: pinkHeartGroup,
+      cute_prints: cutePrintsGroup,
+    },
+    stage2SetUnderwearPrint,
+  };
 }
 
 export function buildSamuraiModel(textures: StationTextureSet): ArticulatedCharacter {
   const root = new THREE.Group();
   const rig = new THREE.Group();
-  rig.scale.setScalar(1.03);
+  rig.scale.setScalar(0.93);
   root.add(rig);
 
   const shadow = new THREE.Mesh(
@@ -958,7 +1393,8 @@ export function buildSamuraiModel(textures: StationTextureSet): ArticulatedChara
 
   // --- Head + Funny Shaved Chonmage Topknot & Crooked Hachimaki Headband ---
   const head = new THREE.Group();
-  head.position.set(0, 1.72, 0);
+  head.position.set(0, 1.69, 0);
+  head.scale.setScalar(0.86);
   const skull = new THREE.Mesh(createAnatomicalHeadGeo(0.215), skinMat);
   skull.castShadow = true;
   head.add(skull);
@@ -1239,6 +1675,7 @@ export function buildDrunkSalarymanModel(
 ): ArticulatedCharacter {
   const root = new THREE.Group();
   const rig = new THREE.Group();
+  rig.scale.setScalar(0.92);
   root.add(rig);
 
   const shadow = new THREE.Mesh(
@@ -1259,30 +1696,46 @@ export function buildDrunkSalarymanModel(
   const tieMat = makeFabricMat(0xdc2626, textures, { roughness: 0.35, sheen: 0.8 });
   const shoeMat = makeLeatherMat(0x111827, 0.22);
 
-  // Crumpled Suit Torso + Loose Crooked Tie
+  // Underlying Crisp White Dress Shirt Torso (revealed when Suit Jacket falls off during Vomit Cooldown!)
   const torso = new THREE.Mesh(
-    createAnatomicalTorsoGeo(0.31, 0.29, 0.38, 0.78, 0.62),
-    suitMat
+    createAnatomicalTorsoGeo(0.305, 0.285, 0.37, 0.77, 0.6),
+    shirtMat
   );
   torso.position.y = 1.13;
   torso.castShadow = true;
   rig.add(torso);
 
-  const shirt = new THREE.Mesh(
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.098, 0.14, 12), skinMat);
+  neck.position.y = 1.53;
+  rig.add(neck);
+
+  // Detachable Crooked Red Chest Tie
+  const tieGroup = new THREE.Group();
+  const chestTie = new THREE.Mesh(createTieGeo(), tieMat);
+  chestTie.position.set(0.03, 1.18, 0.225);
+  chestTie.rotation.z = -0.38; // Sloppy sideways drunk tie!
+  tieGroup.add(chestTie);
+  rig.add(tieGroup);
+
+  // Detachable Suit Jacket Shell + Lapels
+  const jacketTorsoGroup = new THREE.Group();
+  const jacketShell = new THREE.Mesh(
+    createAnatomicalTorsoGeo(0.322, 0.302, 0.394, 0.78, 0.64),
+    suitMat
+  );
+  jacketShell.position.y = 1.13;
+  jacketShell.castShadow = true;
+  const shirtV = new THREE.Mesh(
     createRoundedBoxGeo(0.18, 0.4, 0.05, 0.03, 0.01),
     shirtMat
   );
-  shirt.position.set(0, 1.21, 0.16);
-  const chestTie = new THREE.Mesh(createTieGeo(), tieMat);
-  chestTie.position.set(0.03, 1.18, 0.2);
-  chestTie.rotation.z = -0.38; // Sloppy sideways drunk tie!
+  shirtV.position.set(0, 1.21, 0.195);
   const lapelL = new THREE.Mesh(createLapelGeo(-1), suitMat);
-  lapelL.position.set(-0.08, 1.24, 0.18);
+  lapelL.position.set(-0.08, 1.24, 0.205);
   const lapelR = new THREE.Mesh(createLapelGeo(1), suitMat);
-  lapelR.position.set(0.08, 1.24, 0.18);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.098, 0.14, 12), skinMat);
-  neck.position.y = 1.53;
-  rig.add(shirt, chestTie, lapelL, lapelR, neck);
+  lapelR.position.set(0.08, 1.24, 0.205);
+  jacketTorsoGroup.add(jacketShell, shirtV, lapelL, lapelR);
+  rig.add(jacketTorsoGroup);
 
   // Pelvis & Dress Trousers
   const pelvis = new THREE.Mesh(
@@ -1298,13 +1751,15 @@ export function buildDrunkSalarymanModel(
   belt.position.y = 0.76;
   rig.add(pelvis, belt);
 
-  // Head + Rosy Drunken Cheeks + Classic Red Necktie Forehead Headband (Hachimaki)
+  // Head + Rosy Drunken Cheeks + Detachable Glasses + Classic Red Necktie Forehead Headband (Hachimaki)
   const head = new THREE.Group();
-  head.position.set(0, 1.72, 0);
+  head.position.set(0, 1.69, 0);
+  head.scale.setScalar(0.86);
   const skull = new THREE.Mesh(createAnatomicalHeadGeo(0.215), skinMat);
   skull.castShadow = true;
   head.add(skull);
-  createRealisticFace(head, skinMat, { blush: true, glasses: true });
+  const faceResult = createRealisticFace(head, skinMat, { blush: true, glasses: true });
+  const glassesGroup = faceResult.glassesGroup ?? new THREE.Group();
   createRealisticHair(head, 0x18181b, 'textured');
 
   // Forehead necktie headband with trailing knots behind head (visible to chase cam!)
@@ -1342,28 +1797,47 @@ export function buildDrunkSalarymanModel(
   head.add(dizzyStars);
   rig.add(head);
 
-  // Articulated Arms (Left hand clutches a green Osaka Sake Bottle!)
+  // Articulated Arms (Left hand clutches Sake Bottle, Right hand holds Smartphone!)
+  const suitSleeves: THREE.Group[] = [];
+  let phoneGroup = new THREE.Group();
+
   const makeArm = (side: number, holdSake: boolean) => {
     const armPivot = new THREE.Group();
     armPivot.position.set(side * 0.41, 1.4, 0);
 
+    // Rolled-sleeve white dress shirt underneath suit sleeve
+    const shirtSleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.088, 0.075, 0.28, 12),
+      shirtMat
+    );
+    shirtSleeve.position.y = -0.14;
+    const bareForearm = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.068, 0.18, 6, 10),
+      skinMat
+    );
+    bareForearm.position.y = -0.35;
+
+    const suitSleeveWrap = new THREE.Group();
     const sleeve = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.1, 0.084, 0.44, 12),
+      new THREE.CylinderGeometry(0.102, 0.086, 0.44, 12),
       suitMat
     );
     sleeve.position.y = -0.21;
     sleeve.castShadow = true;
     const cuff = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.086, 0.086, 0.04, 12),
+      new THREE.CylinderGeometry(0.088, 0.088, 0.04, 12),
       shirtMat
     );
     cuff.position.y = -0.43;
+    suitSleeveWrap.add(sleeve, cuff);
+    suitSleeves.push(suitSleeveWrap);
+
     const hand = new THREE.Mesh(
       createRoundedBoxGeo(0.08, 0.1, 0.06, 0.025, 0.012),
       skinMat
     );
     hand.position.y = -0.5;
-    armPivot.add(sleeve, cuff, hand);
+    armPivot.add(shirtSleeve, bareForearm, suitSleeveWrap, hand);
 
     if (holdSake) {
       const bottle = new THREE.Group();
@@ -1395,6 +1869,25 @@ export function buildDrunkSalarymanModel(
       bottle.position.set(0, -0.52, 0.12);
       bottle.rotation.x = 0.72;
       armPivot.add(bottle);
+    } else {
+      // Glowing Smartphone in right hand (drops during vomit cooldown!)
+      phoneGroup = new THREE.Group();
+      const phoneBody = new THREE.Mesh(
+        createRoundedBoxGeo(0.095, 0.17, 0.02, 0.012, 0.004),
+        makeChromeMat(0x0f172a, textures)
+      );
+      const phoneScreen = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.075, 0.145),
+        makeEmissiveMat(0x38bdf8, 0x0ea5e9, 1.3, 0.1, 0.1)
+      );
+      phoneScreen.position.z = 0.012;
+      const phoneScreenBack = phoneScreen.clone();
+      phoneScreenBack.rotation.y = Math.PI;
+      phoneScreenBack.position.z = -0.012;
+      phoneGroup.add(phoneBody, phoneScreen, phoneScreenBack);
+      phoneGroup.position.set(0, -0.54, 0.08);
+      phoneGroup.rotation.x = -0.45;
+      armPivot.add(phoneGroup);
     }
 
     rig.add(armPivot);
@@ -1425,6 +1918,17 @@ export function buildDrunkSalarymanModel(
   const leftLeg = makeLeg(-1);
   const rightLeg = makeLeg(1);
 
+  const jacketControllerGroup = new THREE.Group();
+  let _jacketVisible = true;
+  Object.defineProperty(jacketControllerGroup, 'visible', {
+    get: () => _jacketVisible,
+    set: (v: boolean) => {
+      _jacketVisible = v;
+      jacketTorsoGroup.visible = v;
+      for (const s of suitSleeves) s.visible = v;
+    },
+  });
+
   return {
     root,
     rig,
@@ -1435,6 +1939,12 @@ export function buildDrunkSalarymanModel(
     leftLeg,
     rightLeg,
     dizzyStars,
+    drunkGear: {
+      phone: phoneGroup,
+      jacket: jacketControllerGroup,
+      tie: tieGroup,
+      glasses: glassesGroup,
+    },
   };
 }
 
@@ -1489,10 +1999,68 @@ export function buildSakeBottlePickupMesh(textures: StationTextureSet): THREE.Gr
   return g;
 }
 
+export function buildAmericanFootballMesh(textures: StationTextureSet): THREE.Group {
+  const footballGroup = new THREE.Group();
+  const pigskinMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    map: textures.footballLeather,
+    bumpMap: textures.footballLeather,
+    bumpScale: 0.016,
+    roughness: 0.36,
+    metalness: 0.04,
+    clearcoat: 0.32,
+    clearcoatRoughness: 0.35,
+  });
+  const whiteLaceMat = makeFabricMat(0xf8fafc, textures, { roughness: 0.35, sheen: 0.3 });
+
+  const pts: THREE.Vector2[] = [];
+  const segs = 18;
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const z = (t - 0.5) * 0.35;
+    const r = Math.pow(Math.sin(t * Math.PI), 0.72) * 0.112;
+    pts.push(new THREE.Vector2(Math.max(0.001, r), z));
+  }
+  const ballGeo = new THREE.LatheGeometry(pts, 20);
+  ballGeo.rotateX(Math.PI / 2);
+  ballGeo.computeVertexNormals();
+  const ballBody = new THREE.Mesh(ballGeo, pigskinMat);
+  ballBody.castShadow = true;
+  footballGroup.add(ballBody);
+
+  // Twin crisp white quarter-stripes around ends
+  [-0.108, 0.108].forEach((sz) => {
+    const stripeRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.072, 0.009, 6, 20),
+      whiteLaceMat
+    );
+    stripeRing.position.z = sz;
+    footballGroup.add(stripeRing);
+  });
+
+  // Raised center lace spine + 4 raised white cross-stitches
+  const laceSpine = new THREE.Mesh(
+    createRoundedBoxGeo(0.014, 0.016, 0.135, 0.004, 0.002),
+    whiteLaceMat
+  );
+  laceSpine.position.set(0, 0.109, 0);
+  footballGroup.add(laceSpine);
+  for (let i = 0; i < 4; i++) {
+    const lz = (i - 1.5) * 0.032;
+    const cross = new THREE.Mesh(
+      createRoundedBoxGeo(0.048, 0.014, 0.012, 0.003, 0.002),
+      whiteLaceMat
+    );
+    cross.position.set(0, 0.112, lz);
+    footballGroup.add(cross);
+  }
+  return footballGroup;
+}
+
 export function buildAmericanGaijinModel(textures: StationTextureSet): ArticulatedCharacter {
   const root = new THREE.Group();
   const rig = new THREE.Group();
-  rig.scale.setScalar(1.12); // Towering American football tourist silhouette
+  rig.scale.setScalar(0.97); // Muscular yet door-friendly athlete silhouette
   root.add(rig);
 
   const shadow = new THREE.Mesh(
@@ -1585,14 +2153,78 @@ export function buildAmericanGaijinModel(textures: StationTextureSet): Articulat
   padsGroup.add(chestPlate);
   rig.add(padsGroup);
 
-  // Head + Stars-and-Stripes Bandana + Blonde Hair under Detachable Helmet
+  // Head + Improved Bare-Head Rockstar Pompadour, USA Headband & Eye-Paint under Detachable Helmet
   const head = new THREE.Group();
-  head.position.set(0, 1.76, 0);
+  head.position.set(0, 1.72, 0);
+  head.scale.setScalar(0.84);
   const skull = new THREE.Mesh(createAnatomicalHeadGeo(0.23), skinMat);
   skull.castShadow = true;
   head.add(skull);
   createRealisticFace(head, skinMat, { browsAngry: true });
-  createRealisticHair(head, 0xd97706, 'textured');
+
+  // Black NFL eye-paint grease marks & crisp white mouthguard
+  const eyePaintMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.75 });
+  [-0.068, 0.068].forEach((ex) => {
+    const grease = new THREE.Mesh(createRoundedBoxGeo(0.068, 0.022, 0.015, 0.006, 0.003), eyePaintMat);
+    grease.position.set(ex, -0.01, 0.215);
+    head.add(grease);
+  });
+  const mouthguard = new THREE.Mesh(
+    createRoundedBoxGeo(0.07, 0.022, 0.016, 0.006, 0.003),
+    whiteShellMat
+  );
+  mouthguard.position.set(0, -0.095, 0.212);
+  head.add(mouthguard);
+
+  // Improved Bare Head Style revealed cleanly when Helmet falls off!
+  const bareHeadStyleGroup = new THREE.Group();
+  const blondeHairMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf59e0b,
+    roughness: 0.36,
+    metalness: 0.08,
+    sheen: 0.75,
+    sheenColor: new THREE.Color(0xfef08a),
+  });
+  const baseHair = new THREE.Mesh(
+    new THREE.SphereGeometry(0.236, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    blondeHairMat
+  );
+  baseHair.scale.set(0.96, 1, 1.05);
+  baseHair.position.y = 0.036;
+  bareHeadStyleGroup.add(baseHair);
+
+  // Swept golden quarterback pompadour crest & wild side spikes
+  for (let i = -2; i <= 2; i++) {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.21, 7), blondeHairMat);
+    spike.position.set(i * 0.055, 0.24 - Math.abs(i) * 0.02, 0.04 - Math.abs(i) * 0.02);
+    spike.rotation.x = -0.35;
+    spike.rotation.z = -i * 0.16;
+    bareHeadStyleGroup.add(spike);
+  }
+  const backMane = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.24, 10), blondeHairMat);
+  backMane.position.set(0, 0.04, -0.22);
+  backMane.rotation.x = -0.95;
+  bareHeadStyleGroup.add(backMane);
+
+  // Stars-and-Stripes Sweat Headband w/ trailing tails (-Z facing chase camera!)
+  const usaNavyMat = makeFabricMat(0x1d4ed8, textures, { roughness: 0.5 });
+  const bandanaRing = new THREE.Mesh(new THREE.TorusGeometry(0.225, 0.03, 8, 24), crimsonMat);
+  bandanaRing.rotation.x = Math.PI / 2;
+  bandanaRing.position.y = 0.095;
+  const bandanaStripe = new THREE.Mesh(new THREE.TorusGeometry(0.228, 0.012, 6, 24), whiteShellMat);
+  bandanaStripe.rotation.x = Math.PI / 2;
+  bandanaStripe.position.y = 0.095;
+  const bandanaKnot = new THREE.Mesh(new THREE.SphereGeometry(0.046, 8, 8), usaNavyMat);
+  bandanaKnot.position.set(0, 0.095, -0.235);
+  const tailL = new THREE.Mesh(createRoundedBoxGeo(0.052, 0.26, 0.018, 0.01, 0.004), crimsonMat);
+  tailL.position.set(-0.075, -0.01, -0.27);
+  tailL.rotation.set(0.45, 0, -0.38);
+  const tailR = new THREE.Mesh(createRoundedBoxGeo(0.052, 0.26, 0.018, 0.01, 0.004), usaNavyMat);
+  tailR.position.set(0.075, -0.01, -0.27);
+  tailR.rotation.set(0.45, 0, 0.38);
+  bareHeadStyleGroup.add(bandanaRing, bandanaStripe, bandanaKnot, tailL, tailR);
+  bareHeadStyleGroup.visible = false;
+  head.add(bareHeadStyleGroup);
 
   // --- DETACHABLE PIECE 3: GOLD FOOTBALL HELMET ---
   const helmetGroup = new THREE.Group();
@@ -1616,7 +2248,20 @@ export function buildAmericanGaijinModel(textures: StationTextureSet): Articulat
   head.add(helmetGroup);
   rig.add(head);
 
-  // Muscular Arms
+  const helmetControllerGroup = new THREE.Group();
+  let _helmetVisible = true;
+  Object.defineProperty(helmetControllerGroup, 'visible', {
+    get: () => _helmetVisible,
+    set: (v: boolean) => {
+      _helmetVisible = v;
+      helmetGroup.visible = v;
+      bareHeadStyleGroup.visible = !v;
+    },
+  });
+
+  // Muscular Arms + High-Detail Prolate Brown Leather Football tucked in Right Hand!
+  const footballGroup = buildAmericanFootballMesh(textures);
+
   const makeArm = (side: number) => {
     const armPivot = new THREE.Group();
     armPivot.position.set(side * 0.5, 1.44, 0);
@@ -1630,6 +2275,11 @@ export function buildAmericanGaijinModel(textures: StationTextureSet): Articulat
     const glove = new THREE.Mesh(createRoundedBoxGeo(0.1, 0.12, 0.075, 0.03, 0.014), whiteShellMat);
     glove.position.y = -0.56;
     armPivot.add(bicep, band, forearm, glove);
+    if (side === 1) {
+      footballGroup.position.set(-0.04, -0.49, 0.15);
+      footballGroup.rotation.set(0.35, -0.25, 0.18);
+      armPivot.add(footballGroup);
+    }
     rig.add(armPivot);
     return armPivot;
   };
@@ -1697,8 +2347,9 @@ export function buildAmericanGaijinModel(textures: StationTextureSet): Articulat
     rightArm,
     leftLeg: left.legPivot,
     rightLeg: right.legPivot,
+    gaijinFootball: footballGroup,
     gaijinGear: {
-      helmet: helmetGroup,
+      helmet: helmetControllerGroup,
       pads: padsGroup,
       jersey: jerseyGroup,
       cleats: cleatsControllerGroup,
@@ -2261,7 +2912,8 @@ export function buildNpcModel(
     createRealisticHair(head, hairColor, 'parted');
   }
 
-  // Chikan Otoko: Fedora + Mustache + Sleek Gold Target Halo
+  // Chikan Otoko: Fedora + Mustache + Sleek Gold Target Halo + Otaku Escalation Heart/Camera Aura
+  let otakuHypeGroup: THREE.Group | undefined;
   if (archetype === 'chikan_otoko') {
     const hatMat = makeFabricMat(0x1f2937, textures, { roughness: 0.78 });
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.35, 0.028, 20), hatMat);
@@ -2284,7 +2936,21 @@ export function buildNpcModel(
       makeEmissiveMat(0xfacc15, 0xfacc15, 1.35, 0.15, 0.6)
     );
     beacon.position.set(0, 0.52, 0);
-    head.add(brim, crown, band, stache, beacon);
+
+    otakuHypeGroup = new THREE.Group();
+    const hypeMat = makeEmissiveMat(0xf43f5e, 0xe879f9, 1.4, 0.15, 0.2);
+    const hypeRing = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.025, 8, 20), hypeMat);
+    hypeRing.rotation.x = Math.PI / 2;
+    hypeRing.position.set(0, 0.38, 0);
+    [-0.18, 0.18].forEach((hx) => {
+      const spark = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), hypeMat);
+      spark.position.set(hx, 0.48, 0);
+      otakuHypeGroup!.add(spark);
+    });
+    otakuHypeGroup.add(hypeRing);
+    otakuHypeGroup.visible = false;
+
+    head.add(brim, crown, band, stache, beacon, otakuHypeGroup);
   }
 
   // Headphone guy studio headphones
@@ -2599,6 +3265,7 @@ export function buildNpcModel(
     sliceCapBottom,
     sliceCapNeckTop,
     sliceCapNeckBottom,
+    otakuHypeGroup,
     policeBlaster,
     indicatorRing,
     prop,

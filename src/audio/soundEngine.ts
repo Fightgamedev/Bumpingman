@@ -3085,6 +3085,136 @@ class SoundEngine {
     }
   }
 
+  public playClothRip(sparkle = false): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.sfxVolume <= 0.01) return;
+    const now = this.ctx.currentTime;
+
+    // Crisp fabric tear noise sweep + slapstick cartoon pop
+    const noiseBuf = this.getPercNoiseBuffer();
+    if (noiseBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1600, now);
+      bp.frequency.exponentialRampToValueAtTime(4200, now + 0.16);
+      bp.Q.setValueAtTime(2.6, now);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.32, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      src.connect(bp);
+      bp.connect(gain);
+      gain.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 0.22);
+    }
+
+    const pop = this.ctx.createOscillator();
+    const pGain = this.ctx.createGain();
+    pop.type = 'triangle';
+    pop.frequency.setValueAtTime(280, now + 0.03);
+    pop.frequency.exponentialRampToValueAtTime(620, now + 0.11);
+    pGain.gain.setValueAtTime(0.2, now + 0.03);
+    pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    pop.connect(pGain);
+    pGain.connect(this.sfxGain);
+    pop.start(now + 0.03);
+    pop.stop(now + 0.15);
+
+    if (sparkle) {
+      [783.99, 987.77, 1318.51].forEach((hz, idx) => {
+        if (!this.ctx || !this.sfxGain) return;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        const t = now + 0.06 + idx * 0.045;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(hz, t);
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.14, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+        osc.connect(g);
+        g.connect(this.sfxGain);
+        osc.start(t);
+        osc.stop(t + 0.26);
+      });
+    }
+  }
+
+  public playTackleDash(): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.sfxVolume <= 0.01) return;
+    const now = this.ctx.currentTime;
+
+    // Explosive football pad lunge whoosh + sub punch
+    this.playImpactNoise(0.2, 1350, 0.28, this.sfxGain, now, 'bandpass', 580);
+    const punch = this.ctx.createOscillator();
+    const pGain = this.ctx.createGain();
+    punch.type = 'sawtooth';
+    punch.frequency.setValueAtTime(195, now);
+    punch.frequency.exponentialRampToValueAtTime(62, now + 0.18);
+    pGain.gain.setValueAtTime(0.26, now);
+    pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    punch.connect(pGain);
+    pGain.connect(this.sfxGain);
+    punch.start(now);
+    punch.stop(now + 0.21);
+  }
+
+  public playFootballFumble(): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.sfxVolume <= 0.01) return;
+    const now = this.ctx.currentTime;
+
+    // Leather pop + descending comedy fumble whistle + bounce thump
+    this.playImpactNoise(0.14, 980, 0.3, this.sfxGain, now, 'lowpass', 320);
+    [0, 0.16, 0.3].forEach((offset, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + offset;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      const baseHz = 420 - idx * 85;
+      osc.frequency.setValueAtTime(baseHz, t);
+      osc.frequency.exponentialRampToValueAtTime(baseHz * 0.55, t + 0.1);
+      g.gain.setValueAtTime(0.22 - idx * 0.04, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.13);
+    });
+  }
+
+  public playFumbleRecover(): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.sfxVolume <= 0.01) return;
+    const now = this.ctx.currentTime;
+
+    // Crisp catch snap + triumphant stadium horn arpeggio
+    this.playImpactNoise(0.12, 1600, 0.28, this.sfxGain, now, 'bandpass', 650);
+    [392.0, 523.25, 659.25, 783.99].forEach((hz, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + idx * 0.055;
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(hz, t);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2800, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.16, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      osc.connect(filter);
+      filter.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
+
   public playUiClick(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.sfxVolume <= 0.01) return;

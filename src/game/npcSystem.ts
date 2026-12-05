@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import {
+  DrunkGearPiece,
   GaijinGearPiece,
   NpcArchetype,
   SamuraiArmorPiece,
+  Stage1ClothPiece,
+  Stage2ClothPiece,
   StationZoneId,
 } from '../types/game';
 import { buildNpcModel } from './characterFactory';
@@ -125,6 +128,26 @@ export class NpcManager {
   private armorSuneateGeo = new THREE.CylinderGeometry(0.11, 0.085, 0.44, 10);
   private armorLacquerMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.3 });
   private armorEbonyMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.32 });
+
+  // Stage 1, 2 & 4 comedic clothing / item debris shared geometries/materials
+  private stage2StripLevel = 0;
+  private clothCapGeo = new THREE.SphereGeometry(0.23, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  private clothJacketGeo = new THREE.BoxGeometry(0.58, 0.48, 0.32);
+  private clothShortsGeo = new THREE.BoxGeometry(0.56, 0.32, 0.32);
+  private clothDressGeo = new THREE.ConeGeometry(0.42, 0.62, 14);
+  private clothBoleroGeo = new THREE.BoxGeometry(0.46, 0.22, 0.28);
+  private clothPackGeo = new THREE.BoxGeometry(0.4, 0.46, 0.22);
+  private clothTieGeo = new THREE.BoxGeometry(0.08, 0.36, 0.03);
+  private clothGlassesGeo = new THREE.BoxGeometry(0.22, 0.07, 0.05);
+  private clothSlateMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.72 });
+  private clothShortsMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.8 });
+  private clothBlackMat = new THREE.MeshStandardMaterial({ color: 0x0b0f19, roughness: 0.48 });
+  private clothNavyMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.55 });
+  private clothBikiniMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.38 });
+  private clothPinkMat = new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.4 });
+  private clothYellowMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.45 });
+  private clothRoseMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.4 });
+  private clothTieMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4 });
 
   private shurikenBladeGeo = new THREE.BoxGeometry(0.52, 0.032, 0.12);
   private shurikenCoreGeo = new THREE.CylinderGeometry(0.075, 0.075, 0.045, 10);
@@ -504,11 +527,16 @@ export class NpcManager {
     const r = Math.random();
 
     // High-combo risk escalation: inject stage-relevant hazards/challengers proportionally
-    if (hazardBias > 0 && Math.random() < hazardBias) {
+    const effectiveBias =
+      this.ruleFlags.chikanInstantLose && this.stage2StripLevel > 0
+        ? Math.min(0.95, hazardBias + this.stage2StripLevel * 0.09)
+        : hazardBias;
+    if (effectiveBias > 0 && Math.random() < effectiveBias) {
       const hr = Math.random();
       if (this.ruleFlags.chikanInstantLose) {
-        if (hr < 0.44) return 'chikan_otoko';
-        if (hr < 0.72) return 'delivery_worker';
+        const chikanShare = Math.min(0.76, 0.44 + this.stage2StripLevel * 0.06);
+        if (hr < chikanShare) return 'chikan_otoko';
+        if (hr < chikanShare + 0.18) return 'delivery_worker';
         return 'station_staff';
       }
       if (this.ruleFlags.isSamuraiStage) {
@@ -535,14 +563,15 @@ export class NpcManager {
     }
 
     if (this.ruleFlags.chikanInstantLose) {
+      const chikanFloor = Math.max(0.72, 0.84 - this.stage2StripLevel * 0.04);
       if (zoneId === 'entrance' || zoneId === 'ticket_gates') {
-        if (r < 0.16) return 'salaryman';
-        if (r < 0.32) return 'schoolgirl';
-        if (r < 0.45) return 'headphone_guy';
-        if (r < 0.58) return 'tourist';
-        if (r < 0.68) return 'elderly_woman';
-        if (r < 0.84) return 'station_staff';
-        if (r < 0.94) return 'chikan_otoko';
+        if (r < 0.14) return 'salaryman';
+        if (r < 0.28) return 'schoolgirl';
+        if (r < 0.4) return 'headphone_guy';
+        if (r < 0.52) return 'tourist';
+        if (r < 0.62) return 'elderly_woman';
+        if (r < chikanFloor) return 'station_staff';
+        if (r < 0.95) return 'chikan_otoko';
         return 'ramen_customer';
       }
       if (zoneId === 'shopping_corridor' || zoneId === 'concourse') {
@@ -796,11 +825,19 @@ export class NpcManager {
       candidate.model.rig.position.set(0, 0, 0);
       if (candidate.model.ramenBowl) candidate.model.ramenBowl.visible = true;
       if (candidate.model.dollyCart) candidate.model.dollyCart.visible = true;
+      if (candidate.model.otakuHypeGroup) {
+        candidate.model.otakuHypeGroup.visible =
+          candidate.archetype === 'chikan_otoko' && this.stage2StripLevel >= 1;
+      }
       candidate.model.root.position.copy(candidate.pos);
       candidate.model.root.rotation.y = candidate.yaw;
       candidate.model.root.visible = true;
       activeCount += 1;
     }
+  }
+
+  public setStage2StripLevel(level: number): void {
+    this.stage2StripLevel = Math.max(0, level);
   }
 
   public spawnRamenExplosion(pos: THREE.Vector3): void {
@@ -1071,6 +1108,177 @@ export class NpcManager {
     }
   }
 
+  public spawnStage1ClothDebris(pos: THREE.Vector3, piece: Stage1ClothPiece): void {
+    const gy = this.groundYFn(pos.z);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    if (piece === 'cap') {
+      const cap = new THREE.Mesh(this.clothCapGeo, this.clothSlateMat);
+      cap.position.set(pos.x, gy + 1.8, pos.z);
+      this.scene.add(cap);
+      this.droppedProps.push({
+        mesh: cap,
+        vel: new THREE.Vector3(side * (4.4 + Math.random() * 2), 8.2, 2.1),
+        rotVel: new THREE.Vector3(12, 16, 10),
+        age: 0,
+        duration: 1.45,
+      });
+    } else if (piece === 'jacket') {
+      const jacket = new THREE.Mesh(this.clothJacketGeo, this.clothSlateMat);
+      jacket.position.set(pos.x, gy + 1.2, pos.z);
+      this.scene.add(jacket);
+      this.droppedProps.push({
+        mesh: jacket,
+        vel: new THREE.Vector3(side * 4.6, 6.2, 2.5),
+        rotVel: new THREE.Vector3(9, 13, 11),
+        age: 0,
+        duration: 1.45,
+      });
+    } else {
+      const shorts = new THREE.Mesh(this.clothShortsGeo, this.clothShortsMat);
+      shorts.position.set(pos.x, gy + 0.65, pos.z);
+      this.scene.add(shorts);
+      this.droppedProps.push({
+        mesh: shorts,
+        vel: new THREE.Vector3(side * 4.2, 5.4, 2.4),
+        rotVel: new THREE.Vector3(11, 14, 12),
+        age: 0,
+        duration: 1.4,
+      });
+    }
+  }
+
+  public spawnStage2ClothDebris(pos: THREE.Vector3, piece: Stage2ClothPiece): void {
+    const gy = this.groundYFn(pos.z);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    if (piece === 'phone') {
+      const phone = new THREE.Mesh(this.phoneGeo, this.clothPinkMat);
+      phone.position.set(pos.x + 0.32, gy + 1.15, pos.z);
+      this.scene.add(phone);
+      this.droppedProps.push({
+        mesh: phone,
+        vel: new THREE.Vector3(side * 3.6, 6.2, -1.6),
+        rotVel: new THREE.Vector3(15, 17, 13),
+        age: 0,
+        duration: 1.35,
+      });
+    } else if (piece === 'backpack') {
+      const pack = new THREE.Mesh(this.clothPackGeo, this.clothNavyMat);
+      pack.position.set(pos.x, gy + 1.15, pos.z);
+      this.scene.add(pack);
+      this.droppedProps.push({
+        mesh: pack,
+        vel: new THREE.Vector3(side * 4.4, 6.4, 2.4),
+        rotVel: new THREE.Vector3(9, 13, 11),
+        age: 0,
+        duration: 1.5,
+      });
+    } else if (piece === 'uniform') {
+      const skirt = new THREE.Mesh(this.clothDressGeo, this.clothNavyMat);
+      skirt.position.set(pos.x, gy + 0.9, pos.z);
+      this.scene.add(skirt);
+      this.droppedProps.push({
+        mesh: skirt,
+        vel: new THREE.Vector3(side * 4.8, 6.6, 2.5),
+        rotVel: new THREE.Vector3(8, 12, 10),
+        age: 0,
+        duration: 1.55,
+      });
+      const bow = new THREE.Mesh(this.clothTieGeo, this.clothTieMat);
+      bow.position.set(pos.x - side * 0.15, gy + 1.2, pos.z);
+      this.scene.add(bow);
+      this.droppedProps.push({
+        mesh: bow,
+        vel: new THREE.Vector3(-side * 4.0, 7.2, 1.8),
+        rotVel: new THREE.Vector3(14, 16, 12),
+        age: 0,
+        duration: 1.45,
+      });
+    } else if (piece === 'blue_bikini') {
+      const top = new THREE.Mesh(this.clothBoleroGeo, this.clothBikiniMat);
+      top.position.set(pos.x, gy + 1.15, pos.z);
+      this.scene.add(top);
+      this.droppedProps.push({
+        mesh: top,
+        vel: new THREE.Vector3(side * 4.6, 6.8, 2.2),
+        rotVel: new THREE.Vector3(12, 15, 13),
+        age: 0,
+        duration: 1.45,
+      });
+    } else if (piece === 'pink_heart') {
+      const heartSet = new THREE.Mesh(this.clothBoleroGeo, this.clothPinkMat);
+      heartSet.position.set(pos.x, gy + 0.95, pos.z);
+      this.scene.add(heartSet);
+      this.droppedProps.push({
+        mesh: heartSet,
+        vel: new THREE.Vector3(side * 4.9, 7.0, 2.1),
+        rotVel: new THREE.Vector3(14, 16, 12),
+        age: 0,
+        duration: 1.45,
+      });
+    } else {
+      const cuteUndies = new THREE.Mesh(this.clothShortsGeo, this.clothYellowMat);
+      cuteUndies.position.set(pos.x, gy + 0.85, pos.z);
+      this.scene.add(cuteUndies);
+      this.droppedProps.push({
+        mesh: cuteUndies,
+        vel: new THREE.Vector3(side * 4.6, 6.5, 2.0),
+        rotVel: new THREE.Vector3(13, 15, 14),
+        age: 0,
+        duration: 1.4,
+      });
+    }
+  }
+
+  public spawnDrunkGearDebris(pos: THREE.Vector3, piece: DrunkGearPiece): void {
+    const gy = this.groundYFn(pos.z);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    if (piece === 'phone') {
+      const phone = new THREE.Mesh(this.phoneGeo, this.phoneMat);
+      phone.position.set(pos.x + 0.4, gy + 1.05, pos.z - 0.1);
+      this.scene.add(phone);
+      this.droppedProps.push({
+        mesh: phone,
+        vel: new THREE.Vector3(2.8 + Math.random() * 1.6, 5.2, -1.6),
+        rotVel: new THREE.Vector3(14, 16, 12),
+        age: 0,
+        duration: 1.4,
+      });
+    } else if (piece === 'jacket') {
+      const jacket = new THREE.Mesh(this.clothJacketGeo, this.clothSlateMat);
+      jacket.position.set(pos.x, gy + 1.15, pos.z);
+      this.scene.add(jacket);
+      this.droppedProps.push({
+        mesh: jacket,
+        vel: new THREE.Vector3(side * 3.8, 5.6, 1.4),
+        rotVel: new THREE.Vector3(9, 12, 10),
+        age: 0,
+        duration: 1.5,
+      });
+    } else if (piece === 'tie') {
+      const tie = new THREE.Mesh(this.clothTieGeo, this.clothTieMat);
+      tie.position.set(pos.x, gy + 1.18, pos.z - 0.15);
+      this.scene.add(tie);
+      this.droppedProps.push({
+        mesh: tie,
+        vel: new THREE.Vector3(side * 3.2, 5.8, -1.8),
+        rotVel: new THREE.Vector3(15, 13, 14),
+        age: 0,
+        duration: 1.4,
+      });
+    } else {
+      const glasses = new THREE.Mesh(this.clothGlassesGeo, this.phoneMat);
+      glasses.position.set(pos.x, gy + 1.68, pos.z - 0.2);
+      this.scene.add(glasses);
+      this.droppedProps.push({
+        mesh: glasses,
+        vel: new THREE.Vector3(side * 3.0, 6.2, -2.0),
+        rotVel: new THREE.Vector3(16, 18, 12),
+        age: 0,
+        duration: 1.35,
+      });
+    }
+  }
+
   public triggerSumoShockwave(pos: THREE.Vector3, colorHex = 0xfacc15): void {
     this.shockwaveRing.position.set(pos.x, this.groundYFn(pos.z) + 0.08, pos.z);
     this.shockwaveRing.scale.set(1, 1, 1);
@@ -1251,12 +1459,26 @@ export class NpcManager {
       if (npc.aiState === 'knocked') {
         npc.physicsController.stepMotion(npc, delta, this.deactivate, npcGroundY);
         if (npc.active) {
-          updateNpcAnimation(npc, delta, elapsed, playerPos, showIndicators);
+          updateNpcAnimation(
+            npc,
+            delta,
+            elapsed,
+            playerPos,
+            showIndicators,
+            this.stage2StripLevel
+          );
         }
         continue;
       }
 
-      const aiRes = updateNpcAi(npc, delta, playerPos, isPlaying, onSecuritySpot);
+      const aiRes = updateNpcAi(
+        npc,
+        delta,
+        playerPos,
+        isPlaying,
+        onSecuritySpot,
+        this.stage2StripLevel
+      );
       npc.pos.y = this.groundYFn(npc.pos.z);
       if (aiRes.chaserActive) chaserActive = true;
 
@@ -1285,7 +1507,14 @@ export class NpcManager {
         }
       }
 
-      updateNpcAnimation(npc, delta, elapsed, playerPos, showIndicators);
+      updateNpcAnimation(
+        npc,
+        delta,
+        elapsed,
+        playerPos,
+        showIndicators,
+        this.stage2StripLevel
+      );
 
       // Speech / Thought Bubbles on approach
       if (isPlaying) {
@@ -1298,9 +1527,17 @@ export class NpcManager {
           activeBubbleCount < 3
         ) {
           const effCat = npc.stats.effectiveCategory;
-          npc.speechLine = pickRandomDialogue(npc.archetype, 'near');
+          npc.speechLine = pickRandomDialogue(
+            npc.archetype,
+            'near',
+            this.ruleFlags.chikanInstantLose ? 'school_kid' : 'bumping_man',
+            this.stage2StripLevel
+          );
           npc.speechTimer = 2.0;
-          npc.speechCooldown = 5.5 + Math.random() * 3.0;
+          npc.speechCooldown =
+            npc.archetype === 'chikan_otoko' && this.stage2StripLevel >= 2
+              ? 3.0 + Math.random() * 1.5
+              : 5.5 + Math.random() * 3.0;
           npc.speechStyle =
             effCat === 'dangerous' || effCat === 'chaser' ? 'speech' : 'thought';
           npc.speechIsBump = false;
@@ -1366,6 +1603,23 @@ export class NpcManager {
     this.armorSuneateGeo.dispose();
     this.armorLacquerMat.dispose();
     this.armorEbonyMat.dispose();
+    this.clothCapGeo.dispose();
+    this.clothJacketGeo.dispose();
+    this.clothShortsGeo.dispose();
+    this.clothDressGeo.dispose();
+    this.clothBoleroGeo.dispose();
+    this.clothPackGeo.dispose();
+    this.clothTieGeo.dispose();
+    this.clothGlassesGeo.dispose();
+    this.clothSlateMat.dispose();
+    this.clothShortsMat.dispose();
+    this.clothBlackMat.dispose();
+    this.clothNavyMat.dispose();
+    this.clothBikiniMat.dispose();
+    this.clothPinkMat.dispose();
+    this.clothYellowMat.dispose();
+    this.clothRoseMat.dispose();
+    this.clothTieMat.dispose();
     this.shurikenBladeGeo.dispose();
     this.shurikenCoreGeo.dispose();
     this.shurikenMetalMat.dispose();

@@ -365,11 +365,30 @@ const SITUATIONAL_BUMP_DIALOGUE: Record<
   },
 };
 
+const OTAKU_ESCALATED_DIALOGUE: DialogueLine[] = [
+  { jp: '最高だぁー！！推しが眩しすぎる！！', gloss: 'SAIKOU!! Too radiant!!' },
+  { jp: 'ブルービキニキターーー！！', gloss: 'BLUE BIKINI REVEAL!!' },
+  { jp: 'ピンクのハート！？神回確定！！', gloss: 'PINK HEART?! Legendary scene!!' },
+  { jp: 'アヒル＆ネズミ柄パンツ可愛すぎ！！', gloss: 'Duck & mouse print undies!!' },
+  { jp: 'オタクの夢が新宿駅に降臨！！', gloss: 'Otaku dream on Shinjuku Plat 7!!' },
+];
+
 export function pickRandomDialogue(
   archetype: NpcArchetype,
   trigger: 'near' | 'bump',
-  playerCharacterId: PlayerCharacterId = 'bumping_man'
+  playerCharacterId: PlayerCharacterId = 'bumping_man',
+  stage2StripLevel = 0
 ): DialogueLine {
+  if (
+    archetype === 'chikan_otoko' &&
+    playerCharacterId === 'school_kid' &&
+    stage2StripLevel >= 2 &&
+    Math.random() < 0.85
+  ) {
+    return OTAKU_ESCALATED_DIALOGUE[
+      Math.floor(Math.random() * OTAKU_ESCALATED_DIALOGUE.length)
+    ];
+  }
   if (trigger === 'bump' && playerCharacterId !== 'bumping_man') {
     const situational = SITUATIONAL_BUMP_DIALOGUE[playerCharacterId][archetype];
     if (situational && situational.length > 0 && Math.random() < 0.85) {

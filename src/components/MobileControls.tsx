@@ -25,7 +25,7 @@ const BUMP_SFX_WORDS = ['ドカッ!', 'バキッ!', 'ガツン!', 'ドンッ!', 
 const KAWAII_SFX_WORDS = ['きゅんっ!', 'えいっ!', 'キラキラ!', 'ぴょんっ!'];
 const SAMURAI_SFX_WORDS = ['一閃!', 'ズバッ!', 'スパッ!', '斬ッ!'];
 const DRUNK_SFX_WORDS = ['うぃ〜っ!', 'ヒック!', 'ドンッ!', 'カンパーイ!'];
-const GAIJIN_SFX_WORDS = ['SMASH!', 'BOOM!', 'TRUCKED!', 'GO!!'];
+const GAIJIN_SFX_WORDS = ['SMASH!', 'BOOM!', 'TACKLED!', 'GO!!'];
 
 interface ButtonBurst {
   id: number;
@@ -174,12 +174,12 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         onPointerMove={handleStickPointerMove}
         onPointerUp={handleStickPointerUp}
         onPointerCancel={handleStickPointerUp}
-        className={`pointer-events-auto relative flex h-32 w-32 sm:h-38 sm:w-38 items-center justify-center rounded-full border-4 bg-slate-900/50 shadow-xl touch-none transition-colors ${
+        className={`pointer-events-auto relative flex h-32 w-32 sm:h-38 sm:w-38 items-center justify-center rounded-full border-4 bg-slate-900/58 shadow-[0_8px_24px_rgba(0,0,0,0.5)] touch-none transition-colors ${
           isJumping
             ? 'border-emerald-300'
             : isSliding
               ? 'border-amber-300'
-              : 'border-white/80'
+              : 'border-white/90'
         }`}
       >
         <span
@@ -230,7 +230,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               : characterId === 'drunk_salaryman'
                 ? 'Drunk Tackle'
                 : characterId === 'american_gaijin'
-                  ? 'Football Truck'
+                  ? 'Football Tackle'
                   : 'Bump'}
         </span>
         <span aria-hidden="true">·</span>
@@ -249,17 +249,17 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               e.stopPropagation();
               if (feverReady) onFeverPress();
             }}
-            className={`relative flex items-center gap-1.5 rounded-2xl border-3 px-3.5 py-2 font-arcade text-sm sm:text-base tracking-wider transition-all touch-manipulation ${
+            className={`relative flex items-center gap-1.5 rounded-full border-2 px-3.5 py-1.5 font-arcade text-sm sm:text-base tracking-wider transition-all touch-manipulation ${
               feverActive
                 ? 'border-yellow-200 bg-gradient-to-r from-fuchsia-600 via-rose-500 to-amber-400 text-white shadow-[0_0_24px_rgba(244,114,182,0.9)] scale-105'
                 : feverReady
                   ? 'cursor-pointer border-white bg-gradient-to-r from-amber-400 via-yellow-300 to-orange-500 text-slate-950 shadow-[0_0_22px_rgba(250,204,21,0.85)] animate-bounce hover:scale-105 active:scale-95'
-                  : 'border-white/35 bg-slate-950/80 text-slate-300'
+                  : 'border-white/25 bg-slate-950/86 text-slate-200 shadow-md'
             }`}
           >
             {feverActive ? (
               <>
-                <Flame className="h-4 w-4 fill-yellow-300 text-yellow-200 animate-pulse" />
+                <Flame className="h-4 w-4 fill-yellow-300 text-yellow-200" />
                 <span>FEVER ACTIVE!</span>
               </>
             ) : feverReady ? (
@@ -269,14 +269,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               </>
             ) : (
               <div className="flex items-center gap-2">
-                <Zap className="h-3.5 w-3.5 text-amber-300" />
+                <Zap className="h-3.5 w-3.5 fill-amber-300 text-amber-300" />
                 <div className="h-2 w-14 sm:w-16 overflow-hidden rounded-full bg-slate-800 border border-white/20">
                   <div
                     className="h-full bg-gradient-to-r from-sky-400 via-amber-300 to-fuchsia-400 transition-all duration-150"
                     style={{ width: `${comboCharge}%` }}
                   />
                 </div>
-                <span className="font-hud text-[10px] font-black text-amber-300 tabular-nums">
+                <span className="font-hud text-[11px] font-black text-amber-300 tabular-nums">
                   {comboCharge}%
                 </span>
               </div>
@@ -315,7 +315,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                   : characterId === 'drunk_salaryman'
                     ? 'Drunk Tackle Dash'
                     : characterId === 'american_gaijin'
-                      ? 'Football Truck Dash'
+                      ? 'Football Tackle Dash'
                       : 'Shoulder Bump Dash'
             }
             onPointerDown={(e) => {
@@ -346,7 +346,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                           ? 'bg-gradient-to-b from-amber-400 via-orange-600 to-red-800 shadow-[0_8px_22px_rgba(0,0,0,0.55)]'
                           : characterId === 'american_gaijin'
                             ? 'bg-gradient-to-b from-red-500 via-red-700 to-amber-700 shadow-[0_8px_22px_rgba(0,0,0,0.55)]'
-                            : 'bg-gradient-to-b from-sky-400 via-blue-600 to-blue-800 shadow-[0_8px_22px_rgba(0,0,0,0.55)]'
+                            : 'bg-[radial-gradient(circle_at_35%_25%,#38bdf8_0%,#0284c7_52%,#1d4ed8_100%)] shadow-[0_0_24px_rgba(56,189,248,0.6),0_8px_22px_rgba(0,0,0,0.55)]'
                   : 'bg-gradient-to-b from-slate-500 to-slate-700 opacity-85 shadow-[0_6px_14px_rgba(0,0,0,0.45)]'
             }`}
           >
@@ -387,7 +387,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 />
               </svg>
             )}
-            <span className="font-arcade text-sm tracking-wider text-yellow-300 arcade-stroke-sm -mt-0.5">
+            <span className="font-arcade italic text-sm sm:text-base tracking-wider text-yellow-300 arcade-stroke-sm -mt-0.5">
               {characterId === 'samurai'
                 ? feverActive
                   ? '一閃!'
@@ -403,7 +403,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                     : characterId === 'american_gaijin'
                       ? feverActive
                         ? 'RAGE!'
-                        : 'TRUCK!'
+                        : 'TACKLE!'
                       : feverActive
                         ? 'SMASH!'
                         : 'BUMP!'}

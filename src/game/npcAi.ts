@@ -16,12 +16,14 @@ export function updateNpcAi(
   delta: number,
   playerPos: THREE.Vector3,
   isPlaying: boolean,
-  onSecuritySpot: () => void
+  onSecuritySpot: () => void,
+  stage2StripLevel = 0
 ): NpcAiUpdateResult {
   let chaserActive = false;
   const distToPlayerZ = playerPos.z - npc.pos.z; // positive when NPC is ahead (-Z)
   const dxToPlayer = playerPos.x - npc.pos.x;
   const absDist = Math.hypot(dxToPlayer, distToPlayerZ);
+  const stripSpeedBoost = stage2StripLevel > 0 ? 1 + stage2StripLevel * 0.065 : 1;
 
   if (npc.attackCooldownTimer > 0) {
     npc.attackCooldownTimer = Math.max(0, npc.attackCooldownTimer - delta);
@@ -159,14 +161,23 @@ export function updateNpcAi(
     }
 
     if (npc.archetype === 'chikan_otoko') {
-      npc.swayPhase += delta * 3.2;
+      const hype = Math.min(1, stage2StripLevel / 6);
+      npc.swayPhase += delta * (3.2 + hype * 3.8);
+      if (isPlaying && stage2StripLevel >= 1 && distToPlayerZ > 1.2 && distToPlayerZ < 22) {
+        npc.baseX = THREE.MathUtils.damp(
+          npc.baseX,
+          playerPos.x,
+          0.45 + hype * 1.65,
+          delta
+        );
+      }
       npc.pos.x = THREE.MathUtils.clamp(
-        npc.baseX + Math.sin(npc.swayPhase) * 2.05,
+        npc.baseX + Math.sin(npc.swayPhase) * (2.05 + hype * 0.65),
         -4.6,
         4.6
       );
-      npc.pos.z += -npc.baseSpeed * 0.55 * delta;
-      npc.yaw = Math.PI + Math.cos(npc.swayPhase) * 0.45;
+      npc.pos.z += -npc.baseSpeed * (0.55 + hype * 0.78) * delta;
+      npc.yaw = Math.PI + Math.cos(npc.swayPhase) * (0.45 + hype * 0.25);
       return { chaserActive };
     }
   }
@@ -186,10 +197,10 @@ export function updateNpcAi(
 
   // ---------------- 2. HEAVYWEIGHT & 1. LIGHTWEIGHT & 6. DANGEROUS ----------------
   if (npc.archetype === 'delivery_worker') {
-    npc.pos.z += npc.baseSpeed * delta;
+    npc.pos.z += npc.baseSpeed * stripSpeedBoost * delta;
     npc.yaw = 0;
   } else {
-    npc.pos.z += npc.walkDirZ * npc.baseSpeed * delta;
+    npc.pos.z += npc.walkDirZ * npc.baseSpeed * stripSpeedBoost * delta;
     npc.yaw = npc.walkDirZ > 0 ? 0 : Math.PI;
   }
 

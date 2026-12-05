@@ -143,17 +143,22 @@ const WET_FLOOR_REFLECTOR_SHADER = {
     color: { value: null },
     tDiffuse: { value: null },
     textureMatrix: { value: null },
+    uStrength: { value: 1.0 },
   },
   vertexShader: /* glsl */ `
     uniform mat4 textureMatrix;
     varying vec4 vUv;
     varying float vViewDist;
+    varying float vFresnel;
     #include <common>
     #include <logdepthbuf_pars_vertex>
     void main() {
       vUv = textureMatrix * vec4( position, 1.0 );
       vec4 mvPos = modelViewMatrix * vec4( position, 1.0 );
       vViewDist = -mvPos.z;
+      vec4 wp = modelMatrix * vec4( position, 1.0 );
+      vec3 viewDir = normalize( cameraPosition - wp.xyz );
+      vFresnel = pow( 1.0 - clamp( abs( viewDir.y ), 0.0, 1.0 ), 2.2 );
       gl_Position = projectionMatrix * mvPos;
       #include <logdepthbuf_vertex>
     }
@@ -161,22 +166,29 @@ const WET_FLOOR_REFLECTOR_SHADER = {
   fragmentShader: /* glsl */ `
     uniform vec3 color;
     uniform sampler2D tDiffuse;
+    uniform float uStrength;
     varying vec4 vUv;
     varying float vViewDist;
+    varying float vFresnel;
     #include <logdepthbuf_pars_fragment>
     void main() {
       #include <logdepthbuf_fragment>
       vec2 uv = vUv.xy / max(0.0001, vUv.w);
-      // Soft 5-tap micro-blur for realistic polished granite reflections (not harsh mirror)
-      vec2 off = vec2(0.0032, 0.0045);
-      vec3 refl = texture2D(tDiffuse, uv).rgb * 0.4;
-      refl += texture2D(tDiffuse, uv + vec2(off.x, 0.0)).rgb * 0.15;
-      refl += texture2D(tDiffuse, uv - vec2(off.x, 0.0)).rgb * 0.15;
-      refl += texture2D(tDiffuse, uv + vec2(0.0, off.y)).rgb * 0.15;
-      refl += texture2D(tDiffuse, uv - vec2(0.0, off.y)).rgb * 0.15;
-      // Distance attenuation so reflections fade smoothly into distant concourse haze
-      float distFade = 1.0 - smoothstep(14.0, 68.0, vViewDist);
-      float alpha = clamp(0.16 + 0.16 * distFade, 0.0, 0.30) * distFade;
+      // Anisotropic vertically-stretched 9-tap blur for realistic wet/polished granite floor reflections
+      vec2 off = vec2(0.0018, 0.0068);
+      vec3 refl = texture2D(tDiffuse, uv).rgb * 0.28;
+      refl += texture2D(tDiffuse, uv + vec2(0.0, off.y)).rgb * 0.14;
+      refl += texture2D(tDiffuse, uv - vec2(0.0, off.y)).rgb * 0.14;
+      refl += texture2D(tDiffuse, uv + vec2(0.0, off.y * 2.1)).rgb * 0.09;
+      refl += texture2D(tDiffuse, uv - vec2(0.0, off.y * 2.1)).rgb * 0.09;
+      refl += texture2D(tDiffuse, uv + vec2(off.x, 0.0)).rgb * 0.07;
+      refl += texture2D(tDiffuse, uv - vec2(off.x, 0.0)).rgb * 0.07;
+      refl += texture2D(tDiffuse, uv + vec2(off.x, off.y)).rgb * 0.06;
+      refl += texture2D(tDiffuse, uv - vec2(off.x, off.y)).rgb * 0.06;
+
+      float distFade = 1.0 - smoothstep(18.0, 88.0, vViewDist);
+      float grazing = 0.14 + 0.86 * vFresnel;
+      float alpha = clamp((0.18 + 0.26 * grazing) * uStrength, 0.0, 0.62) * distFade;
       gl_FragColor = vec4(refl * color, alpha);
     }
   `,
@@ -290,14 +302,14 @@ function createChochinLanternGeo(): THREE.LatheGeometry {
 
 function createShinkansenCoachGeo(length = 13.5): THREE.ExtrudeGeometry {
   const shape = new THREE.Shape();
-  shape.moveTo(-1.34, 0.15);
-  shape.lineTo(1.34, 0.15);
-  shape.lineTo(1.42, 0.75);
-  shape.lineTo(1.38, 2.15);
-  shape.quadraticCurveTo(1.22, 2.75, 0.65, 2.86);
-  shape.lineTo(-0.65, 2.86);
-  shape.quadraticCurveTo(-1.22, 2.75, -1.38, 2.15);
-  shape.lineTo(-1.42, 0.75);
+  shape.moveTo(-1.62, 0.15);
+  shape.lineTo(1.62, 0.15);
+  shape.lineTo(1.72, 0.95);
+  shape.lineTo(1.68, 2.95);
+  shape.quadraticCurveTo(1.5, 3.74, 0.82, 3.9);
+  shape.lineTo(-0.82, 3.9);
+  shape.quadraticCurveTo(-1.5, 3.74, -1.68, 2.95);
+  shape.lineTo(-1.72, 0.95);
   shape.closePath();
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: length,
@@ -312,16 +324,16 @@ function createShinkansenCoachGeo(length = 13.5): THREE.ExtrudeGeometry {
 
 function createShinkansenNoseGeo(): THREE.LatheGeometry {
   const pts = [
-    new THREE.Vector2(0.001, 3.2),
-    new THREE.Vector2(0.24, 2.95),
-    new THREE.Vector2(0.55, 2.2),
-    new THREE.Vector2(0.88, 1.0),
-    new THREE.Vector2(1.18, -0.6),
-    new THREE.Vector2(1.38, -2.5),
-    new THREE.Vector2(0.001, -2.5),
+    new THREE.Vector2(0.001, 3.65),
+    new THREE.Vector2(0.3, 3.35),
+    new THREE.Vector2(0.68, 2.45),
+    new THREE.Vector2(1.1, 1.15),
+    new THREE.Vector2(1.48, -0.7),
+    new THREE.Vector2(1.72, -2.55),
+    new THREE.Vector2(0.001, -2.55),
   ];
   const geo = new THREE.LatheGeometry(pts, 22);
-  geo.scale(1.02, 1, 0.85);
+  geo.scale(1.02, 1, 0.88);
   geo.computeVertexNormals();
   return geo;
 }
@@ -340,6 +352,7 @@ export function buildRunnerWorld(
   const isSamurai = !dailyOptions && Boolean(level.isSamuraiStage);
   const isDrunk = !dailyOptions && Boolean(level.isDrunkStage);
   const isGaijin = !dailyOptions && Boolean(level.isGaijinStage);
+  const isStage1 = levelId === 'tokyo-station' && !dailyOptions;
   const isShinjuku = dailyOptions
     ? dailyOptions.isNightTheme
     : isKawaii;
@@ -554,20 +567,21 @@ export function buildRunnerWorld(
   let floorReflector: Reflector | null = null;
   const ensureFloorReflector = () => {
     if (floorReflector || isSoftwareGl || isGaijin) return;
-    const reflGeo = new THREE.PlaneGeometry(isDrunk ? 10.9 : 16.4, 128);
+    const reflGeo = new THREE.PlaneGeometry(isDrunk ? 10.9 : isStage1 ? 18.8 : 16.4, 128);
     floorReflector = new Reflector(reflGeo, {
-      color: 0xb8c4d9,
-      textureWidth: 384,
-      textureHeight: 512,
+      color: isStage1 ? 0xf2f6ff : 0xc4d0e4,
+      textureWidth: isStage1 ? 640 : 448,
+      textureHeight: isStage1 ? 768 : 576,
       clipBias: 0.003,
       multisample: 0,
       shader: WET_FLOOR_REFLECTOR_SHADER,
     });
     const reflMat = floorReflector.material as THREE.ShaderMaterial;
+    reflMat.uniforms.uStrength.value = isStage1 ? 1.65 : 1.05;
     reflMat.transparent = true;
     reflMat.depthWrite = false;
     floorReflector.rotation.x = -Math.PI / 2;
-    floorReflector.position.set(0, 0.006, -35);
+    floorReflector.position.set(isStage1 ? 1.1 : 0, 0.006, -35);
     floorReflector.renderOrder = 2;
     group.add(floorReflector);
   };
@@ -590,20 +604,83 @@ export function buildRunnerWorld(
   const awningGeo = new THREE.CylinderGeometry(1.15, 1.15, 9.4, 14, 1, false, 0, Math.PI * 0.5);
   awningGeo.rotateX(Math.PI / 2);
 
-  // Polished Wet-Granite Floor Materials with Normal + Roughness + Clearcoat
+  // Polished Wet-Granite Floor Materials with Normal + Roughness + Clearcoat + Fresnel Specular Pools
   const floorMats = new Map<string, THREE.MeshPhysicalMaterial>();
   for (const zone of zones) {
     const m = new THREE.MeshPhysicalMaterial({
-      color: zone.floorColor,
+      color: isStage1 ? 0xd2dae6 : zone.floorColor,
       map: textures.floorTile,
       normalMap: textures.floorNormal,
-      normalScale: new THREE.Vector2(0.65, 0.65),
+      normalScale: new THREE.Vector2(isStage1 ? 0.92 : 0.72, isStage1 ? 0.92 : 0.72),
       roughnessMap: textures.floorRoughness,
-      roughness: 0.72,
-      metalness: 0.12,
-      clearcoat: 0.75,
-      clearcoatRoughness: 0.14,
+      roughness: isStage1 ? 0.24 : 0.44,
+      metalness: isStage1 ? 0.28 : 0.16,
+      clearcoat: 1.0,
+      clearcoatRoughness: isStage1 ? 0.045 : 0.09,
+      envMapIntensity: isStage1 ? 1.55 : 1.15,
     });
+    m.customProgramCacheKey = () => (isStage1 ? 'wet-granite-stage1-v1' : 'wet-granite-std-v1');
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uFloorStage1 = { value: isStage1 ? 1.0 : 0.0 };
+      shader.uniforms.uFloorAccent = { value: new THREE.Color(zone.accentColor) };
+
+      shader.vertexShader =
+        'varying vec3 vFloorWorldPos;\n' +
+        shader.vertexShader.replace(
+          '#include <worldpos_vertex>',
+          `#include <worldpos_vertex>
+          vec4 floorWp = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            floorWp = instanceMatrix * floorWp;
+          #endif
+          floorWp = modelMatrix * floorWp;
+          vFloorWorldPos = floorWp.xyz;`
+        );
+
+      shader.fragmentShader =
+        `varying vec3 vFloorWorldPos;
+        uniform float uFloorStage1;
+        uniform vec3 uFloorAccent;
+        ` +
+        shader.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          `
+          float tilePolish = 1.0 - smoothstep(0.24, 0.72, roughnessFactor);
+          float ndv = clamp(dot(normalize(geometryNormal), normalize(geometryViewDir)), 0.0, 1.0);
+          float fresnelGrazing = pow(1.0 - ndv, 2.6);
+
+          // Recessed matte tile grout ambient occlusion darkening
+          outgoingLight *= mix(0.56, 1.0, tilePolish);
+
+          // Analytical warm overhead troffer light pools & streaks (works on all tiers incl. mobile!)
+          float wx = vFloorWorldPos.x;
+          float wz = vFloorWorldPos.z;
+          float zPulse = 0.62 + 0.38 * cos(wz * 0.837758);
+          float stripLeft = exp(-pow(abs(wx + 4.2), 1.65) * 0.68);
+          float stripMid = exp(-pow(abs(wx), 1.65) * 0.72);
+          float stripRight = exp(-pow(abs(wx - 4.2), 1.65) * 0.68);
+          float warmTroffer = (stripLeft + stripMid * 0.92 + stripRight) * zPulse;
+
+          // Curved cyan/accent station arch reflection along side aisles
+          float archPulse = 0.55 + 0.45 * cos(wz * 0.418879);
+          float sideNeon = (exp(-pow(abs(wx + 6.4), 1.5) * 0.42) + exp(-pow(abs(wx - 6.6), 1.5) * 0.42)) * archPulse;
+
+          // Stage 1 golden-orange Tokyo sunset reflection entering from the +X glass facade
+          float sunsetSweep = uFloorStage1 * smoothstep(-0.5, 8.8, wx) * (0.45 + 0.55 * fresnelGrazing);
+          // Stage 1 cool sky/train bounce along the -X parked commuter edge
+          float trainBounce = uFloorStage1 * smoothstep(-2.0, -7.2, wx) * (0.35 + 0.65 * fresnelGrazing);
+
+          float reflWeight = tilePolish * (0.24 + 0.88 * fresnelGrazing);
+          vec3 analyticalRefl =
+            vec3(1.0, 0.78, 0.46) * warmTroffer * 0.44 +
+            mix(uFloorAccent, vec3(0.18, 0.74, 1.0), uFloorStage1) * sideNeon * 0.42 +
+            vec3(1.0, 0.52, 0.2) * sunsetSweep * 0.32 +
+            vec3(0.28, 0.58, 0.95) * trainBounce * 0.22;
+
+          outgoingLight += analyticalRefl * reflWeight;
+          #include <opaque_fragment>`
+        );
+    };
     floorMats.set(zone.id, m);
   }
 
@@ -615,13 +692,13 @@ export function buildRunnerWorld(
     metalness: isSamurai ? 0.12 : 0.32,
   });
   const glassBarrierMat = new THREE.MeshPhysicalMaterial({
-    color: isKawaii ? 0xfbcfe8 : isSamurai ? 0xfef3c7 : isDrunk ? 0x38bdf8 : isShinjuku ? 0xf5d0fe : 0xbae6fd,
-    roughness: 0.05,
-    metalness: 0.1,
+    color: isKawaii ? 0xfbcfe8 : isSamurai ? 0xfef3c7 : isDrunk ? 0x38bdf8 : isShinjuku ? 0xf5d0fe : 0xcbe8ff,
+    roughness: 0.04,
+    metalness: 0.08,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
+    clearcoatRoughness: 0.04,
     transparent: true,
-    opacity: isSamurai ? 0.14 : 0.18,
+    opacity: isStage1 ? 0.11 : isSamurai ? 0.14 : 0.18,
     depthWrite: false,
   });
   const guardRailMat = new THREE.MeshStandardMaterial({
@@ -641,15 +718,15 @@ export function buildRunnerWorld(
     map: textures.tactileYellow,
     normalMap: textures.tactileNormal,
     normalScale: new THREE.Vector2(0.95, 0.95),
-    roughness: 0.5,
+    roughness: 0.44,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
   const roofMat = new THREE.MeshStandardMaterial({
-    color: isKawaii ? 0x3b0764 : isSamurai ? 0x1a0f0a : isDrunk ? 0x050814 : isShinjuku ? 0x090818 : 0x111827,
-    roughness: 0.65,
-    metalness: isSamurai ? 0.15 : 0.38,
+    color: isKawaii ? 0x3b0764 : isSamurai ? 0x1a0f0a : isDrunk ? 0x050814 : isShinjuku ? 0x090818 : 0x161f2f,
+    roughness: 0.58,
+    metalness: isSamurai ? 0.15 : 0.42,
   });
   const stairRoofMat = isGaijin
     ? new THREE.MeshStandardMaterial({
@@ -660,16 +737,16 @@ export function buildRunnerWorld(
       })
     : roofMat;
   const trussMat = new THREE.MeshStandardMaterial({
-    color: isKawaii ? 0xf472b6 : isSamurai ? 0xb91c1c : isDrunk ? 0xea580c : isShinjuku ? 0x475569 : 0x64748b,
+    color: isKawaii ? 0xf472b6 : isSamurai ? 0xb91c1c : isDrunk ? 0xea580c : isShinjuku ? 0x475569 : isStage1 ? 0x263245 : 0x64748b,
     normalMap: textures.metalNormal,
-    roughness: 0.28,
-    metalness: isSamurai ? 0.35 : 0.82,
+    roughness: 0.24,
+    metalness: isSamurai ? 0.35 : 0.85,
   });
-  // Crisp LED troffers capped at 0.85 emissive so they stay sharp without bloom washout
+  // Crisp LED troffers capped so they stay sharp without bloom washout
   const lightMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
-    emissive: isKawaii ? 0xfbcfe8 : isSamurai ? 0xfef08a : isDrunk ? 0xfdba74 : isShinjuku ? 0xf5d0fe : 0xe0f2fe,
-    emissiveIntensity: 0.85,
+    color: isStage1 ? 0xfffbeb : 0xf8fafc,
+    emissive: isKawaii ? 0xfbcfe8 : isSamurai ? 0xfef08a : isDrunk ? 0xfdba74 : isShinjuku ? 0xf5d0fe : isStage1 ? 0xfde68a : 0xe0f2fe,
+    emissiveIntensity: isStage1 ? 1.15 : 0.85,
     roughness: 0.15,
   });
   const deadLightMat = new THREE.MeshStandardMaterial({
@@ -681,7 +758,7 @@ export function buildRunnerWorld(
     map: textures.lightShaft,
     color: isKawaii ? 0xf9a8d4 : isSamurai ? 0xfde68a : isDrunk ? 0xfb923c : isShinjuku ? 0xf472b6 : 0xbae6fd,
     transparent: true,
-    opacity: 0.18,
+    opacity: isStage1 ? 0.14 : 0.18,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -689,7 +766,68 @@ export function buildRunnerWorld(
   const laneLineMat = new THREE.MeshBasicMaterial({
     color: isKawaii ? 0xf472b6 : isSamurai ? 0xf59e0b : isDrunk ? 0xf97316 : isShinjuku ? 0xf472b6 : 0x7dd3fc,
     transparent: true,
-    opacity: 0.32,
+    opacity: isStage1 ? 0.14 : 0.32,
+  });
+
+  // Stage 1 signature architectural materials (open silver commuter train, blue/yellow steel columns, glass sunset facade & planters)
+  const stage1CyanNeonMat = new THREE.MeshStandardMaterial({
+    color: 0x7dd3fc,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 1.55,
+    roughness: 0.12,
+  });
+  const stage1ColumnSteelMat = new THREE.MeshStandardMaterial({
+    color: 0xdbe3ee,
+    normalMap: textures.metalNormal,
+    roughness: 0.18,
+    metalness: 0.88,
+  });
+  const stage1ColumnBlueMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1d4ed8,
+    emissive: 0x1e40af,
+    emissiveIntensity: 0.25,
+    roughness: 0.16,
+    metalness: 0.35,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.08,
+  });
+  const stage1ColumnYellowMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xeab308,
+    emissiveIntensity: 0.52,
+    roughness: 0.22,
+    metalness: 0.2,
+  });
+  const stage1CommuterMat = new THREE.MeshPhysicalMaterial({
+    map: textures.stage1CommuterBody,
+    emissive: 0xffe4b5,
+    emissiveMap: textures.stage1CommuterBody,
+    emissiveIntensity: 0.36,
+    normalMap: textures.metalNormal,
+    normalScale: new THREE.Vector2(0.22, 0.22),
+    roughness: 0.2,
+    metalness: 0.68,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.1,
+  });
+  const stage1PlanterConcreteMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.72,
+    metalness: 0.08,
+  });
+  const stage1ShrubMatA = new THREE.MeshStandardMaterial({
+    color: 0x15803d,
+    roughness: 0.68,
+  });
+  const stage1ShrubMatB = new THREE.MeshStandardMaterial({
+    color: 0x65a30d,
+    roughness: 0.62,
+  });
+  const stage1MullionMat = new THREE.MeshStandardMaterial({
+    color: 0x1b2432,
+    normalMap: textures.metalNormal,
+    roughness: 0.28,
+    metalness: 0.82,
   });
 
   // Obstacle & Architectural PBR Materials
@@ -888,6 +1026,7 @@ export function buildRunnerWorld(
   };
 
   const getChunkCeilH = (zoneId: StationZoneDef['id']): number => {
+    if (isStage1) return 8.0;
     if (isGaijin) {
       return zoneId === 'shopping_corridor' || zoneId === 'long_corridor' ? 6.35 : 6.85;
     }
@@ -1468,7 +1607,210 @@ export function buildRunnerWorld(
       }
     });
 
-    if (isOpenTrackChunk) {
+    if (isStage1) {
+      // Stage 1 Continuous Open Platform: Left parked commuter train & blue-yellow steel columns + planters,
+      // Right flush stone apron + blue/red vending machines + tall glass mullions overlooking Tokyo sunset & Skytree.
+      const leftDropWall = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 1.05, chunkLen),
+        wallMat
+      );
+      leftDropWall.position.set(-7.15, -0.52, 0);
+      const leftBallast = new THREE.Mesh(openTrackBedGeo, openTrackBedMat);
+      leftBallast.rotation.x = -Math.PI / 2;
+      leftBallast.position.set(-11.3, -1.02, 0);
+      cg.add(leftDropWall, leftBallast);
+
+      [-9.8, -8.0].forEach((rx) => {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, chunkLen), steelMat);
+        rail.position.set(rx, -0.94, 0);
+        cg.add(rail);
+      });
+
+      // Parked Silver Brushed-Steel Commuter Train on the Left Track (until just before Goal platform)
+      if (distStart < totalDistance - 24) {
+        const commuterGroup = new THREE.Group();
+        commuterGroup.position.set(-8.9, 1.05, 0);
+        const carBody = new THREE.Mesh(
+          createRoundedRectGeo(3.05, 3.68, chunkLen - 0.18, 0.24, 0.06),
+          stage1CommuterMat
+        );
+        carBody.position.set(0, 0.85, 0);
+        carBody.castShadow = true;
+        const underSkirt = new THREE.Mesh(
+          new THREE.BoxGeometry(2.65, 0.65, chunkLen - 0.35),
+          stage1MullionMat
+        );
+        underSkirt.position.set(0, -1.25, 0);
+        const acPod = new THREE.Mesh(
+          createRoundedRectGeo(1.7, 0.38, 4.6, 0.12, 0.03),
+          stage1MullionMat
+        );
+        acPod.position.set(0, 2.86, 0);
+        commuterGroup.add(carBody, underSkirt, acPod);
+        cg.add(commuterGroup);
+      }
+
+      // Hero Brushed-Steel Left Column with Royal-Blue & Bright-Yellow Safety Wrap
+      const leftCol = new THREE.Group();
+      leftCol.position.set(-6.32, 0, 0);
+      const colBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.56, 0.6, 0.32, 18),
+        stage1MullionMat
+      );
+      colBase.position.y = 0.16;
+      const colLowerSteel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.46, 0.47, 0.36, 18),
+        stage1ColumnSteelMat
+      );
+      colLowerSteel.position.y = 0.46;
+      const colBlueBand = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.495, 0.495, 1.65, 20),
+        stage1ColumnBlueMat
+      );
+      colBlueBand.position.y = 1.44;
+      const colYellowStripe = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.512, 0.512, 0.2, 20),
+        stage1ColumnYellowMat
+      );
+      colYellowStripe.position.y = 2.02;
+      const colUpperShaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.44, 0.46, 5.7, 18),
+        stage1ColumnSteelMat
+      );
+      colUpperShaft.position.y = 5.1;
+      colUpperShaft.castShadow = true;
+      leftCol.add(colBase, colLowerSteel, colBlueBand, colYellowStripe, colUpperShaft);
+      cg.add(leftCol);
+
+      // Concrete Shrub Planter Box beside Left Pillars
+      if (i % 2 === 0 || i === 1) {
+        const planter = new THREE.Group();
+        planter.position.set(-6.45, 0, -3.55);
+        const concreteBox = new THREE.Mesh(
+          createRoundedRectGeo(1.06, 0.64, 2.35, 0.06, 0.02),
+          stage1PlanterConcreteMat
+        );
+        concreteBox.position.y = 0.32;
+        concreteBox.castShadow = true;
+        planter.add(concreteBox);
+        [
+          [0, 0.78, 0, 0.44, true],
+          [-0.22, 0.72, -0.58, 0.36, false],
+          [0.2, 0.74, -0.45, 0.34, true],
+          [-0.18, 0.74, 0.56, 0.37, true],
+          [0.22, 0.7, 0.62, 0.33, false],
+          [0, 0.96, -0.2, 0.32, false],
+          [0.05, 0.94, 0.25, 0.3, true],
+        ].forEach(([sx, sy, sz, sr, bright]) => {
+          const bush = new THREE.Mesh(
+            new THREE.SphereGeometry(sr as number, 10, 8),
+            bright ? stage1ShrubMatB : stage1ShrubMatA
+          );
+          bush.scale.set(1.1, 0.85, 1.15);
+          bush.position.set(sx as number, sy as number, sz as number);
+          planter.add(bush);
+        });
+        cg.add(planter);
+      }
+
+      if (zone.id !== 'platform' && distStart < totalDistance - 28) {
+        // Flush Right Concourse Apron Extending Out to Glass Skyline Wall
+        const rightApron = new THREE.Mesh(
+          new THREE.BoxGeometry(3.2, 0.24, chunkLen),
+          floorMats.get(zone.id)!
+        );
+        rightApron.position.set(7.85, -0.118, 0);
+        rightApron.receiveShadow = true;
+        cg.add(rightApron);
+
+        // Tall Floor-to-Ceiling Architectural Glass Mullion Facade Looking Out onto Sunset + Skytree
+        const sillCurb = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32, 0.38, chunkLen),
+          stage1MullionMat
+        );
+        sillCurb.position.set(9.45, 0.19, 0);
+        const topTransom = new THREE.Mesh(
+          new THREE.BoxGeometry(0.38, 1.25, chunkLen),
+          stage1MullionMat
+        );
+        topTransom.position.set(9.45, 7.25, 0);
+        const midTransom = new THREE.Mesh(
+          new THREE.BoxGeometry(0.18, 0.16, chunkLen),
+          stage1MullionMat
+        );
+        midTransom.position.set(9.42, 5.25, 0);
+        const windowGlass = new THREE.Mesh(
+          new THREE.PlaneGeometry(chunkLen, 6.2),
+          glassBarrierMat
+        );
+        windowGlass.rotation.y = -Math.PI / 2;
+        windowGlass.position.set(9.4, 3.48, 0);
+        cg.add(sillCurb, topTransom, midTransom, windowGlass);
+
+        [-5.62, -1.88, 1.88, 5.62].forEach((mz) => {
+          const mullion = new THREE.Mesh(
+            new THREE.BoxGeometry(0.24, 6.65, 0.2),
+            stage1MullionMat
+          );
+          mullion.position.set(9.4, 3.5, mz);
+          cg.add(mullion);
+        });
+
+        // Right-side canopy support column
+        const rightCol = new THREE.Group();
+        rightCol.position.set(9.05, 0, 0);
+        const rBase = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.42, 0.46, 0.3, 14),
+          stage1MullionMat
+        );
+        rBase.position.y = 0.15;
+        const rShaft = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.34, 0.36, 7.6, 16),
+          stage1ColumnSteelMat
+        );
+        rShaft.position.y = 4.0;
+        const rBand = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.38, 0.38, 1.05, 16),
+          stage1ColumnBlueMat
+        );
+        rBand.position.y = 1.45;
+        rightCol.add(rBase, rShaft, rBand);
+        cg.add(rightCol);
+
+        // Glowing Blue & Red Drink Vending Machines Placed Along Right Curb (Outside Tactile Strip)
+        if (i % 2 === 1 || i === 0) {
+          [-1.35, -2.78].forEach((vz, vIdx) => {
+            const tex = vIdx === 0 ? textures.vendingBlue : textures.vendingRed;
+            const vmBody = new THREE.Mesh(
+              createRoundedRectGeo(0.98, 2.18, 1.24, 0.06, 0.025),
+              new THREE.MeshPhysicalMaterial({
+                map: tex,
+                emissive: 0xffffff,
+                emissiveMap: tex,
+                emissiveIntensity: 0.44,
+                roughness: 0.12,
+                clearcoat: 0.9,
+              })
+            );
+            vmBody.position.set(7.72, 1.09, vz);
+            vmBody.castShadow = true;
+            const vmFace = new THREE.Mesh(
+              new THREE.PlaneGeometry(1.16, 2.08),
+              new THREE.MeshStandardMaterial({
+                map: tex,
+                emissive: 0xffffff,
+                emissiveMap: tex,
+                emissiveIntensity: 0.65,
+                roughness: 0.08,
+              })
+            );
+            vmFace.rotation.y = -Math.PI / 2;
+            vmFace.position.set(7.2, 1.09, vz);
+            cg.add(vmBody, vmFace);
+          });
+        }
+      }
+    } else if (isOpenTrackChunk) {
       openEdgeRanges.push({
         minZ: centerZ - chunkLen * 0.5,
         maxZ: centerZ + chunkLen * 0.5,
@@ -1640,17 +1982,27 @@ export function buildRunnerWorld(
         cg.add(roof);
       }
 
-      const accentMat = new THREE.MeshStandardMaterial({
-        color: zone.accentColor,
-        emissive: zone.accentColor,
-        emissiveIntensity: 0.7,
-      });
+      const accentMat = isStage1
+        ? stage1CyanNeonMat
+        : new THREE.MeshStandardMaterial({
+            color: zone.accentColor,
+            emissive: zone.accentColor,
+            emissiveIntensity: 0.7,
+          });
       const trussOffset = isGaijin ? 0.92 : 1.55;
       const archTruss = new THREE.Mesh(archTrussGeo, trussMat);
       archTruss.position.set(0, chunkGroundY + ceilH - trussOffset, 0);
       const archNeon = new THREE.Mesh(archNeonGeo, accentMat);
       archNeon.position.set(0, chunkGroundY + ceilH - trussOffset - 0.17, 0);
       cg.add(archTruss, archNeon);
+
+      if (isStage1) {
+        const midArchTruss = new THREE.Mesh(archTrussGeo, trussMat);
+        midArchTruss.position.set(0, chunkGroundY + ceilH - trussOffset, -7.5);
+        const midArchNeon = new THREE.Mesh(archNeonGeo, accentMat);
+        midArchNeon.position.set(0, chunkGroundY + ceilH - trussOffset - 0.17, -7.5);
+        cg.add(midArchTruss, midArchNeon);
+      }
 
       [-4.2, 0, 4.2].forEach((lx) => {
         [-3.5, 3.5].forEach((lz) => {
@@ -1918,7 +2270,7 @@ export function buildRunnerWorld(
 
     // Zone-specific sculpted architecture & obstacles (procedurally varied when DailyWorldOptions is provided)
     if (zone.id === 'entrance') {
-      if (!isOpenTrackChunk && !isOutdoorShibuya) {
+      if (!isStage1 && !isOpenTrackChunk && !isOutdoorShibuya) {
         const showKiosk = rng ? rng() < 0.5 : i % 2 === 1;
         if (showKiosk) {
           const kiosk = new THREE.Mesh(
@@ -1986,7 +2338,7 @@ export function buildRunnerWorld(
           neonBoard.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
           cg.add(neonBoard);
         });
-      } else {
+      } else if (!isStage1) {
         [-7.5, 7.5].forEach((sx, sideIdx) => {
           const shop = new THREE.Mesh(
             createRoundedRectGeo(2.8, 3.1, 10, 0.16, 0.04),
@@ -2036,6 +2388,7 @@ export function buildRunnerWorld(
           });
         });
       }
+      if (isStage1 && zoneStep === 1) addOverheadSignGantry(cg, 0, true, zone.id);
       const [laneA, laneB] = pickTwoDistinctLanes(i + 2, i + 4);
       if (zoneStep === 2) addSlideGantry(cg, randInt(5, i), -2.5, `shop-slide-${i}`, 'Arcade Neon Banner');
       if (i % 2 === 1 && !isStaircaseShibuya) addJumpLuggageStack(cg, laneA, 3.0, `shop-lug-${i}`);
@@ -2046,7 +2399,7 @@ export function buildRunnerWorld(
         // Subway concourse ticket gate banks right at the bottom of the Shibuya stairs!
         addTicketGateBank(cg, 3.5);
       }
-      if (!isOpenTrackChunk) {
+      if (!isOpenTrackChunk && !isStage1) {
         const bb = new THREE.Mesh(
           createRoundedRectGeo(0.42, 4.6, 2.45, 0.1, 0.03),
           new THREE.MeshStandardMaterial({
@@ -2130,7 +2483,7 @@ export function buildRunnerWorld(
     group.add(cg);
   }
 
-  // ---------------- DISTANT TOKYO TWILIGHT SKYLINE SILHOUETTES ----------------
+  // ---------------- DISTANT TOKYO TWILIGHT SKYLINE SILHOUETTES & STAGE 1 SUNSET + SKYTREE ----------------
   const skylineTowerGeo = new THREE.BoxGeometry(6.0, 24, 8.0);
   const skylineMat = new THREE.MeshStandardMaterial({
     color: isShinjuku ? 0x0f0b24 : 0x0b1220,
@@ -2140,36 +2493,122 @@ export function buildRunnerWorld(
   const skylineWindowMat = new THREE.MeshBasicMaterial({
     color: isShinjuku ? 0xf472b6 : isDrunk ? 0xfb923c : 0xfde68a,
     transparent: true,
-    opacity: 0.58,
+    opacity: isStage1 ? 0.85 : 0.58,
+    fog: !isStage1,
   });
-  const aviationBeaconMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const aviationBeaconMat = new THREE.MeshBasicMaterial({ color: 0xef4444, fog: false });
   const skylineWindowGeo = new THREE.BoxGeometry(4.4, 0.24, 0.35);
   const skylineBeaconGeo = new THREE.SphereGeometry(0.18, 6, 6);
   const skylineDetailGroup = new THREE.Group();
   skylineDetailGroup.visible = initialQuality?.showSkylineWindows ?? true;
   group.add(skylineDetailGroup);
-  const skylineCount = isShinjuku ? 28 : 24;
+  const skylineCount = isShinjuku ? 28 : 26;
   for (let b = 0; b < skylineCount; b++) {
-    const side = b % 2 === 0 ? -1 : 1;
-    const z = 10 - b * 24;
-    const hScale = 0.65 + ((b * 37) % 10) * 0.1;
+    const side = isStage1 ? 1 : b % 2 === 0 ? -1 : 1;
+    const z = 10 - b * 22;
+    const hScale = isStage1
+      ? 0.48 + ((b * 37) % 10) * 0.075
+      : 0.65 + ((b * 37) % 10) * 0.1;
     const tower = new THREE.Mesh(skylineTowerGeo, skylineMat);
     tower.scale.set(1, hScale, 1);
-    const tx = side * (25 + (b % 3) * 4.5);
-    tower.position.set(tx, hScale * 9 - 2, z);
+    const tx = side * (isStage1 ? 26 + (b % 4) * 5.2 : 25 + (b % 3) * 4.5);
+    tower.position.set(tx, hScale * 9 - 5, z);
     tower.updateMatrix();
     tower.matrixAutoUpdate = false;
     group.add(tower);
 
     const windowStrip = new THREE.Mesh(skylineWindowGeo, skylineWindowMat);
-    windowStrip.position.set(tx - side * 2.5, hScale * 17 - 2, z);
+    windowStrip.position.set(tx - side * 2.5, hScale * 15.5 - 4.5, z);
     windowStrip.updateMatrix();
     windowStrip.matrixAutoUpdate = false;
     const redBeacon = new THREE.Mesh(skylineBeaconGeo, aviationBeaconMat);
-    redBeacon.position.set(tx, hScale * 21 - 2, z);
+    redBeacon.position.set(tx, hScale * 20 - 4.5, z);
     redBeacon.updateMatrix();
     redBeacon.matrixAutoUpdate = false;
     skylineDetailGroup.add(windowStrip, redBeacon);
+  }
+
+  let stage1SkyGroup: THREE.Group | null = null;
+  if (isStage1) {
+    stage1SkyGroup = new THREE.Group();
+    const sunsetPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(250, 74),
+      new THREE.MeshBasicMaterial({
+        map: textures.stage1SunsetSky,
+        fog: false,
+      })
+    );
+    sunsetPlane.rotation.y = -Math.PI / 2;
+    sunsetPlane.position.set(62, 16, -65);
+    stage1SkyGroup.add(sunsetPlane);
+
+    // Warm golden-amber horizon city light ribbon
+    const horizonGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(230, 5.2),
+      new THREE.MeshBasicMaterial({
+        color: 0xfdba74,
+        transparent: true,
+        opacity: 0.45,
+        fog: false,
+      })
+    );
+    horizonGlow.rotation.y = -Math.PI / 2;
+    horizonGlow.position.set(57, -1.5, -65);
+    stage1SkyGroup.add(horizonGlow);
+
+    // Iconic Illuminated Tokyo Skytree on the Right Horizon
+    const skytree = new THREE.Group();
+    skytree.position.set(44, -4.5, -82);
+    const treeSteelMat = new THREE.MeshBasicMaterial({ color: 0x1e3a8a, fog: false });
+    const treeCyanGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, fog: false });
+    const treeDeckGlowMat = new THREE.MeshBasicMaterial({ color: 0xbae6fd, fog: false });
+
+    const lowerShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 3.05, 19.5, 6),
+      treeSteelMat
+    );
+    lowerShaft.position.y = 9.75;
+    const midSpineGlow = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.68, 1.85, 19.2, 6),
+      treeCyanGlowMat
+    );
+    midSpineGlow.position.y = 9.8;
+    const temboDeck = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.55, 2.3, 1.55, 16),
+      treeDeckGlowMat
+    );
+    temboDeck.position.y = 20.1;
+    const upperShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.65, 1.05, 7.6, 12),
+      treeCyanGlowMat
+    );
+    upperShaft.position.y = 24.4;
+    const temboGalleria = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.48, 1.38, 1.0, 16),
+      treeDeckGlowMat
+    );
+    temboGalleria.position.y = 28.4;
+    const spire = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.46, 9.8, 8),
+      treeDeckGlowMat
+    );
+    spire.position.y = 33.7;
+    const topBeacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 8, 8),
+      aviationBeaconMat
+    );
+    topBeacon.position.y = 38.8;
+    skytree.add(
+      lowerShaft,
+      midSpineGlow,
+      temboDeck,
+      upperShaft,
+      temboGalleria,
+      spire,
+      topBeacon
+    );
+    stage1SkyGroup.add(skytree);
+    group.add(stage1SkyGroup);
   }
 
   // ---------------- TERMINAL PLATFORM & FINALE EXPRESS TRAIN ----------------
@@ -2205,7 +2644,7 @@ export function buildRunnerWorld(
 
   const trainGroup = new THREE.Group();
   const trainStartZ = -totalDistance;
-  trainGroup.position.set(8.6, -0.82, trainStartZ);
+  trainGroup.position.set(8.92, -0.82, trainStartZ);
 
   const trainCarMat = new THREE.MeshPhysicalMaterial({
     map: isKawaii
@@ -2235,15 +2674,15 @@ export function buildRunnerWorld(
   });
 
   const coachGeo = createShinkansenCoachGeo(13.5);
-  const splitCoachGeo = createShinkansenCoachGeo(5.7);
+  const splitCoachGeo = createShinkansenCoachGeo(5.45);
   for (let c = -1; c <= 1; c++) {
     if (c === 0) {
-      // Split center coach around a real recessed boarding vestibule (z = -1.1..+1.1)
+      // Split center coach around a spacious recessed boarding vestibule (z = -1.25..+1.25)
       const frontHalf = new THREE.Mesh(splitCoachGeo, trainCarMat);
-      frontHalf.position.set(0, 0, -3.95);
+      frontHalf.position.set(0, 0, -4.05);
       frontHalf.castShadow = true;
       const rearHalf = new THREE.Mesh(splitCoachGeo, trainCarMat);
-      rearHalf.position.set(0, 0, 3.95);
+      rearHalf.position.set(0, 0, 4.05);
       rearHalf.castShadow = true;
       trainGroup.add(frontHalf, rearHalf);
 
@@ -2262,22 +2701,22 @@ export function buildRunnerWorld(
         roughness: 0.35,
       });
 
-      const vestFloor = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 2.35), cabinFloorMat);
-      vestFloor.position.set(-0.15, 0.71, 0);
-      const vestRoof = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.28, 2.35), cabinRoofMat);
-      vestRoof.position.set(-0.15, 2.74, 0);
-      const vestBackWall = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.1, 2.35), cabinWallMat);
-      vestBackWall.position.set(0.85, 1.75, 0);
+      const vestFloor = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.22, 2.7), cabinFloorMat);
+      vestFloor.position.set(-0.1, 0.71, 0);
+      const vestRoof = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.28, 2.7), cabinRoofMat);
+      vestRoof.position.set(-0.1, 3.68, 0);
+      const vestBackWall = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.88, 2.7), cabinWallMat);
+      vestBackWall.position.set(1.12, 2.24, 0);
       const vestLight = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.7, 1.8),
+        new THREE.PlaneGeometry(2.05, 2.05),
         new THREE.MeshBasicMaterial({ color: 0xfef9c3, side: THREE.DoubleSide })
       );
       vestLight.rotation.x = Math.PI / 2;
-      vestLight.position.set(-0.2, 2.58, 0);
+      vestLight.position.set(-0.15, 3.52, 0);
 
-      [-1.08, 1.08].forEach((jz) => {
-        const jamb = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.05, 0.14), cabinWallMat);
-        jamb.position.set(-0.25, 1.75, jz);
+      [-1.24, 1.24].forEach((jz) => {
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.86, 0.14), cabinWallMat);
+        jamb.position.set(-0.22, 2.24, jz);
         trainGroup.add(jamb);
       });
 
@@ -2293,12 +2732,12 @@ export function buildRunnerWorld(
   const noseGeo = createShinkansenNoseGeo();
   const nose = new THREE.Mesh(noseGeo, trainWhiteMat);
   nose.rotation.x = -Math.PI / 2;
-  nose.position.set(0, 1.35, -23.2);
+  nose.position.set(0, 1.78, -23.45);
   trainGroup.add(nose);
 
   const rearNose = nose.clone();
   rearNose.rotation.x = Math.PI / 2;
-  rearNose.position.set(0, 1.35, 23.2);
+  rearNose.position.set(0, 1.78, 23.45);
   trainGroup.add(rearNose);
 
   // Twin glowing bullet-train headlights on front nose
@@ -2307,25 +2746,25 @@ export function buildRunnerWorld(
     emissive: 0xfef08a,
     emissiveIntensity: 1.75,
   });
-  [-0.55, 0.55].forEach((hx) => {
-    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), headlightMat);
-    hl.position.set(hx, 1.15, -24.4);
+  [-0.66, 0.66].forEach((hx) => {
+    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), headlightMat);
+    hl.position.set(hx, 1.5, -24.75);
     trainGroup.add(hl);
   });
 
   // Level boarding ramp/bridge between platform edge and train vestibule
   const boardingBridge = new THREE.Mesh(
-    new THREE.BoxGeometry(2.2, 0.14, 2.55),
+    new THREE.BoxGeometry(2.45, 0.14, 2.75),
     steelMat
   );
-  boardingBridge.position.set(6.25, -0.05, trainStartZ);
+  boardingBridge.position.set(6.35, -0.05, trainStartZ);
   const boardingTrim = new THREE.Mesh(
-    new THREE.BoxGeometry(2.22, 0.04, 0.16),
+    new THREE.BoxGeometry(2.47, 0.04, 0.16),
     warnBannerMat
   );
-  boardingTrim.position.set(6.25, 0.03, trainStartZ + 1.22);
+  boardingTrim.position.set(6.35, 0.03, trainStartZ + 1.32);
   const boardingTrimBack = boardingTrim.clone();
-  boardingTrimBack.position.z = trainStartZ - 1.22;
+  boardingTrimBack.position.z = trainStartZ - 1.32;
   platformGroup.add(boardingBridge, boardingTrim, boardingTrimBack);
 
   const doorPanelMat = new THREE.MeshStandardMaterial({
@@ -2342,16 +2781,16 @@ export function buildRunnerWorld(
   });
   const makeTrainDoor = () => {
     const dGroup = new THREE.Group();
-    const panel = new THREE.Mesh(createRoundedRectGeo(0.08, 2.04, 0.92, 0.03, 0.01), doorPanelMat);
-    const win = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.72, 0.48), doorWindowMat);
-    win.position.y = 0.36;
+    const panel = new THREE.Mesh(createRoundedRectGeo(0.08, 2.56, 1.08, 0.03, 0.01), doorPanelMat);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.94, 0.62), doorWindowMat);
+    win.position.y = 0.42;
     dGroup.add(panel, win);
     return dGroup;
   };
   const doorLeft = makeTrainDoor();
   const doorRight = makeTrainDoor();
-  doorLeft.position.set(-1.44, 1.78, -1.25);
-  doorRight.position.set(-1.44, 1.78, 1.25);
+  doorLeft.position.set(-1.74, 2.14, -1.35);
+  doorRight.position.set(-1.74, 2.14, 1.35);
   trainGroup.add(doorLeft, doorRight);
 
   platformGroup.add(trainGroup);
@@ -2364,14 +2803,14 @@ export function buildRunnerWorld(
     const hCoach = new THREE.Mesh(coachGeo, trainCarMat);
     const hNose = new THREE.Mesh(noseGeo, trainWhiteMat);
     hNose.rotation.x = Math.PI / 2;
-    hNose.position.set(0, 1.35, 9.2);
-    [-0.55, 0.55].forEach((hx) => {
-      const hl = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), headlightMat);
-      hl.position.set(hx, 1.15, 10.6);
+    hNose.position.set(0, 1.78, 9.3);
+    [-0.66, 0.66].forEach((hx) => {
+      const hl = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), headlightMat);
+      hl.position.set(hx, 1.5, 10.75);
       hazardTrainGroup.add(hl);
     });
     hazardTrainGroup.add(hCoach, hNose);
-    hazardTrainGroup.position.set(8.0, platformY - 0.82, 0);
+    hazardTrainGroup.position.set(8.2, platformY - 0.82, 0);
     group.add(hazardTrainGroup);
   }
 
@@ -2548,10 +2987,12 @@ export function buildRunnerWorld(
     });
   };
 
-  buildPassingExpress(13.8, -55, 36, 0x4ade80);
-  buildPassingExpress(16.6, -15, -24, 0x38bdf8);
-  buildPassingExpress(-13.8, -80, 42, 0xfb923c);
-  buildPassingExpress(-16.6, -25, -28, 0xf472b6);
+  if (!isStage1) {
+    buildPassingExpress(13.8, -55, 36, 0x4ade80);
+    buildPassingExpress(16.6, -15, -24, 0x38bdf8);
+    buildPassingExpress(-13.8, -80, 42, 0xfb923c);
+    buildPassingExpress(-16.6, -25, -28, 0xf472b6);
+  }
 
   interface AmbientLightStreak {
     mesh: THREE.Mesh;
@@ -2561,33 +3002,35 @@ export function buildRunnerWorld(
     speed: number;
   }
   const ambientStreaks: AmbientLightStreak[] = [];
-  const streakColors = [0x38bdf8, 0xfde047, 0x4ade80, 0xfb7185];
-  for (let s = 0; s < 14; s++) {
-    const side = s % 2 === 0 ? 1 : -1;
-    const mat = new THREE.MeshBasicMaterial({
-      map: textures.lightStreak,
-      color: streakColors[s % streakColors.length],
-      transparent: true,
-      opacity: 0.65,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(9 + (s % 4) * 3, 0.45), mat);
-    m.rotation.y = Math.PI / 2;
-    const sx = side * (12.4 + (s % 3) * 1.4);
-    const sy = 1.6 + (s % 5) * 0.75;
-    const relZ = -110 + s * 14;
-    m.position.set(sx, sy, relZ);
-    m.visible = showAmbientStreaks;
-    group.add(m);
-    ambientStreaks.push({
-      mesh: m,
-      x: sx,
-      y: sy,
-      relZ,
-      speed: 32 + (s % 5) * 9,
-    });
+  if (!isStage1) {
+    const streakColors = [0x38bdf8, 0xfde047, 0x4ade80, 0xfb7185];
+    for (let s = 0; s < 14; s++) {
+      const side = s % 2 === 0 ? 1 : -1;
+      const mat = new THREE.MeshBasicMaterial({
+        map: textures.lightStreak,
+        color: streakColors[s % streakColors.length],
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(9 + (s % 4) * 3, 0.45), mat);
+      m.rotation.y = Math.PI / 2;
+      const sx = side * (12.4 + (s % 3) * 1.4);
+      const sy = 1.6 + (s % 5) * 0.75;
+      const relZ = -110 + s * 14;
+      m.position.set(sx, sy, relZ);
+      m.visible = showAmbientStreaks;
+      group.add(m);
+      ambientStreaks.push({
+        mesh: m,
+        x: sx,
+        y: sy,
+        relZ,
+        speed: 32 + (s % 5) * 9,
+      });
+    }
   }
 
   return {
@@ -2618,7 +3061,7 @@ export function buildRunnerWorld(
       const events: PropDestructionEvent[] = [];
       const minZ = Math.min(prevZ, playerPos.z) - 0.55;
       const maxZ = Math.max(prevZ, playerPos.z) + 0.55;
-      const playerHeadY = playerPos.y + 2.08;
+      const playerHeadY = playerPos.y + 1.88;
       const playerMinY = playerPos.y;
 
       if (isGaijin) {
@@ -2937,6 +3380,9 @@ export function buildRunnerWorld(
       if (floorReflector && floorReflector.visible) {
         floorReflector.position.z = playerZ - 35;
       }
+      if (stage1SkyGroup) {
+        stage1SkyGroup.position.z = playerZ;
+      }
 
       const playerGroundY = getGroundY(playerZ);
       const nearPlatformTrack = playerZ < -(totalDistance - 95);
@@ -3125,8 +3571,8 @@ export function buildRunnerWorld(
     },
     updateFinaleTrain: (mode, finaleTimer, delta) => {
       if (mode === 'idle') {
-        doorLeft.position.z = -1.25;
-        doorRight.position.z = 1.25;
+        doorLeft.position.z = -1.35;
+        doorRight.position.z = 1.35;
         trainGroup.position.z = trainStartZ;
         return;
       }
@@ -3136,8 +3582,8 @@ export function buildRunnerWorld(
         // then slide smoothly shut (2.85..3.45s) before the train pulls out (3.45s+).
         const closeT = THREE.MathUtils.clamp((finaleTimer - 2.85) / 0.6, 0, 1);
         const easedClose = closeT * closeT * (3 - 2 * closeT);
-        doorLeft.position.z = THREE.MathUtils.lerp(-1.25, -0.45, easedClose);
-        doorRight.position.z = THREE.MathUtils.lerp(1.25, 0.45, easedClose);
+        doorLeft.position.z = THREE.MathUtils.lerp(-1.35, -0.52, easedClose);
+        doorRight.position.z = THREE.MathUtils.lerp(1.35, 0.52, easedClose);
 
         if (finaleTimer > 3.45) {
           const moveT = finaleTimer - 3.45;
@@ -3147,8 +3593,8 @@ export function buildRunnerWorld(
       }
 
       const closeT = Math.min(1, finaleTimer / 0.55);
-      doorLeft.position.z = THREE.MathUtils.lerp(-1.25, -0.45, closeT);
-      doorRight.position.z = THREE.MathUtils.lerp(1.25, 0.45, closeT);
+      doorLeft.position.z = THREE.MathUtils.lerp(-1.35, -0.52, closeT);
+      doorRight.position.z = THREE.MathUtils.lerp(1.35, 0.52, closeT);
 
       if (finaleTimer > 0.6) {
         const moveT = finaleTimer - 0.6;
@@ -3159,7 +3605,7 @@ export function buildRunnerWorld(
       if (!isDrunk && !isGaijin) return;
       hazardTrainGroup.visible = true;
       hazardTrainGroup.position.set(
-        side === 'left' ? -8.05 : 8.05,
+        side === 'left' ? -8.25 : 8.25,
         platformY - 0.82,
         impactZ - 48
       );
@@ -3170,8 +3616,8 @@ export function buildRunnerWorld(
       }
     },
     resetTrain: () => {
-      doorLeft.position.z = -1.25;
-      doorRight.position.z = 1.25;
+      doorLeft.position.z = -1.35;
+      doorRight.position.z = 1.35;
       trainGroup.position.z = trainStartZ;
       hazardTrainGroup.visible = false;
 

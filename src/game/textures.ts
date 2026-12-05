@@ -88,6 +88,7 @@ export interface StationTextureSet {
   floorTile: THREE.Texture;
   floorNormal: THREE.Texture;
   floorRoughness: THREE.Texture;
+  floorAO: THREE.Texture;
   fabricNormal: THREE.Texture;
   metalNormal: THREE.Texture;
   lightShaft: THREE.Texture;
@@ -144,6 +145,13 @@ export interface StationTextureSet {
   shibuyaPoster: THREE.Texture;
   beerLabel: THREE.Texture;
   weedLabel: THREE.Texture;
+  footballLeather: THREE.Texture;
+  underwearDuckYellow: THREE.Texture;
+  underwearMouseMint: THREE.Texture;
+  underwearStarLavender: THREE.Texture;
+  underwearBerryCoral: THREE.Texture;
+  stage1CommuterBody: THREE.Texture;
+  stage1SunsetSky: THREE.Texture;
   setAnisotropy: (anisotropy: number) => void;
   dispose: () => void;
 }
@@ -151,58 +159,74 @@ export interface StationTextureSet {
 export function createStationTextures(maxAnisotropy: number): StationTextureSet {
   const aniso = Math.min(8, Math.max(1, maxAnisotropy));
 
-  // 1. Photorealistic Polished Tokyo Granite / Marble Concourse Tiles + Normal + Roughness
-  const [floorCanvas, fctx] = makeCanvas(512, 512);
-  const [floorHeightCanvas, fhctx] = makeCanvas(512, 512);
-  const [floorRoughCanvas, frctx] = makeCanvas(512, 512);
+  // 1. Photorealistic 1024x1024 Polished Tokyo Granite Concourse Tiles + Normal + Roughness + AO
+  const [floorCanvas, fctx] = makeCanvas(1024, 1024);
+  const [floorHeightCanvas, fhctx] = makeCanvas(1024, 1024);
+  const [floorRoughCanvas, frctx] = makeCanvas(1024, 1024);
+  const [floorAoCanvas, faoctx] = makeCanvas(1024, 1024);
 
-  fctx.fillStyle = '#3f4756';
-  fctx.fillRect(0, 0, 512, 512);
-  fhctx.fillStyle = '#555555';
-  fhctx.fillRect(0, 0, 512, 512);
-  frctx.fillStyle = '#888888';
-  frctx.fillRect(0, 0, 512, 512);
+  fctx.fillStyle = '#121824';
+  fctx.fillRect(0, 0, 1024, 1024);
+  fhctx.fillStyle = '#202020';
+  fhctx.fillRect(0, 0, 1024, 1024);
+  frctx.fillStyle = '#e4e4e4';
+  frctx.fillRect(0, 0, 1024, 1024);
+  faoctx.fillStyle = '#4a4a4a';
+  faoctx.fillRect(0, 0, 1024, 1024);
 
   const tile = 128;
-  for (let y = 0; y < 512; y += tile) {
-    for (let x = 0; x < 512; x += tile) {
-      const checker = ((x / tile + y / tile) % 2) === 0;
-      const base = checker ? 148 : 132;
+  for (let ty = 0; ty < 8; ty++) {
+    for (let tx = 0; tx < 8; tx++) {
+      const x = tx * tile;
+      const y = ty * tile;
+      const seed = (tx * 37 + ty * 73) % 29;
+      const checker = (tx + ty) % 2 === 0;
+      const base = (checker ? 66 : 54) + (seed % 11) - 5;
+      const warmTint = ((tx * 13 + ty * 19) % 7) - 3;
       const grad = fctx.createLinearGradient(x, y, x + tile, y + tile);
-      grad.addColorStop(0, `rgb(${base + 12}, ${base + 14}, ${base + 20})`);
-      grad.addColorStop(0.55, `rgb(${base}, ${base + 2}, ${base + 8})`);
-      grad.addColorStop(1, `rgb(${base - 14}, ${base - 10}, ${base - 2})`);
+      grad.addColorStop(0, `rgb(${base + 8 + warmTint}, ${base + 10}, ${base + 18 - warmTint})`);
+      grad.addColorStop(0.55, `rgb(${base + warmTint}, ${base + 3}, ${base + 10 - warmTint})`);
+      grad.addColorStop(1, `rgb(${base - 8 + warmTint}, ${base - 6}, ${base + 2 - warmTint})`);
       fctx.fillStyle = grad;
       fctx.fillRect(x + 3, y + 3, tile - 6, tile - 6);
 
-      // Raised stone slab height + glossy low roughness center
-      fhctx.fillStyle = '#dcdcdc';
-      fhctx.fillRect(x + 3, y + 3, tile - 6, tile - 6);
-      const rVal = checker ? 48 : 62;
-      frctx.fillStyle = `rgb(${rVal}, ${rVal}, ${rVal})`;
-      frctx.fillRect(x + 3, y + 3, tile - 6, tile - 6);
+      // Chamfered raised stone slab height + crisp glossy dark granite roughness
+      fhctx.fillStyle = '#9a9a9a';
+      fhctx.fillRect(x + 2, y + 2, tile - 4, tile - 4);
+      fhctx.fillStyle = '#e6e6e6';
+      fhctx.fillRect(x + 6, y + 6, tile - 12, tile - 12);
 
-      // Natural granite mineral flecks & subtle marble veining
-      for (let i = 0; i < 42; i++) {
-        const fx = x + 6 + ((i * 41 + x * 7) % (tile - 12));
-        const fy = y + 6 + ((i * 67 + y * 11) % (tile - 12));
-        const sz = (i % 3) + 1.5;
+      const rVal = (checker ? 24 : 36) + (seed % 12);
+      frctx.fillStyle = `rgb(${rVal}, ${rVal}, ${rVal})`;
+      frctx.fillRect(x + 4, y + 4, tile - 8, tile - 8);
+
+      // Clean bright center in AO map with soft beveled seam shadow near edges
+      faoctx.fillStyle = '#cfcfcf';
+      faoctx.fillRect(x + 3, y + 3, tile - 6, tile - 6);
+      faoctx.fillStyle = '#ffffff';
+      faoctx.fillRect(x + 9, y + 9, tile - 18, tile - 18);
+
+      // Granite mineral flecks & organic stone polish variation
+      for (let i = 0; i < 48; i++) {
+        const fx = x + 6 + ((i * 43 + x * 7 + ty * 13) % (tile - 14));
+        const fy = y + 6 + ((i * 67 + y * 11 + tx * 17) % (tile - 14));
+        const sz = (i % 3) + 1.4;
         fctx.fillStyle =
           i % 4 === 0
-            ? 'rgba(241, 245, 249, 0.18)'
+            ? 'rgba(148, 163, 184, 0.22)'
             : i % 3 === 0
-              ? 'rgba(30, 41, 59, 0.22)'
-              : 'rgba(100, 116, 139, 0.16)';
+              ? 'rgba(9, 13, 24, 0.36)'
+              : 'rgba(100, 116, 139, 0.18)';
         fctx.fillRect(fx, fy, sz, sz);
 
-        // Micro-scuff roughness variation
-        frctx.fillStyle = i % 2 === 0 ? 'rgba(150,150,150,0.12)' : 'rgba(25,25,25,0.12)';
-        frctx.fillRect(fx, fy, sz * 2.5, sz);
+        // Micro specular polish / wear patches
+        frctx.fillStyle = i % 2 === 0 ? 'rgba(84,84,84,0.14)' : 'rgba(12,12,12,0.16)';
+        frctx.fillRect(fx, fy, sz * 3.0, sz * 1.4);
       }
 
-      // Subtle marble vein
-      fctx.strokeStyle = 'rgba(226, 232, 240, 0.11)';
-      fctx.lineWidth = 1.5;
+      // Subtle mineral vein
+      fctx.strokeStyle = 'rgba(148, 163, 184, 0.10)';
+      fctx.lineWidth = 1.3;
       fctx.beginPath();
       fctx.moveTo(x + 10, y + ((x * 3 + 28) % 90));
       fctx.bezierCurveTo(
@@ -214,35 +238,48 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
         y + ((y * 5 + 70) % 105)
       );
       fctx.stroke();
+
+      // Crisp chamfer edge catchlight along top/left tile edge
+      fctx.strokeStyle = 'rgba(186, 230, 253, 0.14)';
+      fctx.lineWidth = 1.4;
+      fctx.beginPath();
+      fctx.moveTo(x + 4, y + tile - 4);
+      fctx.lineTo(x + 4, y + 4);
+      fctx.lineTo(x + tile - 4, y + 4);
+      fctx.stroke();
     }
   }
-  // Recessed dark slate grout joints
-  fctx.strokeStyle = '#334155';
-  fctx.lineWidth = 4;
-  fhctx.strokeStyle = '#202020';
-  fhctx.lineWidth = 5;
-  frctx.strokeStyle = '#d8d8d8';
-  frctx.lineWidth = 5;
-  for (let i = 0; i <= 512; i += tile) {
-    [fctx, fhctx, frctx].forEach((c) => {
+
+  // Deep recessed obsidian-navy grout joints
+  fctx.strokeStyle = '#0d121c';
+  fctx.lineWidth = 5;
+  fhctx.strokeStyle = '#181818';
+  fhctx.lineWidth = 6;
+  frctx.strokeStyle = '#ececec';
+  frctx.lineWidth = 6;
+  faoctx.strokeStyle = '#404040';
+  faoctx.lineWidth = 6;
+  for (let i = 0; i <= 1024; i += tile) {
+    [fctx, fhctx, frctx, faoctx].forEach((c) => {
       c.beginPath();
       c.moveTo(i, 0);
-      c.lineTo(i, 512);
+      c.lineTo(i, 1024);
       c.stroke();
       c.beginPath();
       c.moveTo(0, i);
-      c.lineTo(512, i);
+      c.lineTo(1024, i);
       c.stroke();
     });
   }
-  const floorTile = finalizeColorTexture(floorCanvas, aniso, 16, 22);
+  const floorTile = finalizeColorTexture(floorCanvas, aniso, 2, 2);
   const floorNormal = finalizeLinearTexture(
-    heightCanvasToNormalCanvas(floorHeightCanvas, 2.8),
+    heightCanvasToNormalCanvas(floorHeightCanvas, 3.4),
     aniso,
-    16,
-    22
+    2,
+    2
   );
-  const floorRoughness = finalizeLinearTexture(floorRoughCanvas, aniso, 16, 22);
+  const floorRoughness = finalizeLinearTexture(floorRoughCanvas, aniso, 2, 2);
+  const floorAO = finalizeLinearTexture(floorAoCanvas, aniso, 2, 2);
 
   // 1b. Woven Fabric Micro-Normal Map (for realistic clothing & suits)
   const [fabHCanvas, fabHCtx] = makeCanvas(128, 128);
@@ -489,22 +526,26 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
   const makeVending = (primary: string, accent: string) => {
     const [vc, vctx] = makeCanvas(256, 512);
     const bodyGrad = vctx.createLinearGradient(0, 0, 256, 0);
-    bodyGrad.addColorStop(0, '#0f172a');
-    bodyGrad.addColorStop(0.15, primary);
-    bodyGrad.addColorStop(0.85, primary);
-    bodyGrad.addColorStop(1, '#0f172a');
+    bodyGrad.addColorStop(0, '#070b14');
+    bodyGrad.addColorStop(0.14, primary);
+    bodyGrad.addColorStop(0.86, primary);
+    bodyGrad.addColorStop(1, '#070b14');
     vctx.fillStyle = bodyGrad;
     vctx.fillRect(0, 0, 256, 512);
 
     const glassBg = vctx.createLinearGradient(0, 24, 0, 254);
-    glassBg.addColorStop(0, '#f1f5f9');
-    glassBg.addColorStop(1, '#cbd5e1');
+    glassBg.addColorStop(0, '#fffbeb');
+    glassBg.addColorStop(0.45, '#e2e8f0');
+    glassBg.addColorStop(1, '#475569');
     vctx.fillStyle = glassBg;
     vctx.fillRect(20, 24, 216, 230);
+    vctx.strokeStyle = '#0f172a';
+    vctx.lineWidth = 5;
+    vctx.strokeRect(20, 24, 216, 230);
 
     const drinkColors = ['#ef4444', '#2563eb', '#16a34a', '#d97706', '#0891b2', '#7c3aed'];
     for (let r = 0; r < 3; r++) {
-      vctx.fillStyle = '#64748b';
+      vctx.fillStyle = '#1e293b';
       vctx.fillRect(26, 86 + r * 70, 204, 8);
       for (let c = 0; c < 6; c++) {
         const cx = 32 + c * 33;
@@ -531,7 +572,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
 
     vctx.fillStyle = accent;
     vctx.fillRect(20, 270, 216, 62);
-    vctx.fillStyle = '#090d16';
+    vctx.fillStyle = '#050811';
     vctx.fillRect(28, 370, 200, 95);
     vctx.fillStyle = '#ffffff';
     vctx.font = '900 22px "Noto Sans JP", sans-serif';
@@ -539,48 +580,43 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     vctx.fillText('つめたい・あたたかい', 128, 308);
     return finalizeColorTexture(vc, aniso);
   };
-  const vendingBlue = makeVending('#1e40af', '#0284c7');
-  const vendingRed = makeVending('#b91c1c', '#ea580c');
+  const vendingBlue = makeVending('#172554', '#0284c7');
+  const vendingRed = makeVending('#991b1b', '#c2410c');
 
-  // 8. Player Pigeon Streetwear T-Shirt Back Graphic
+  // 8. Stage 1 Runner Streetwear Pullover Back Graphic ("JUMP" + Crest Mark)
   const [sc, shctx] = makeCanvas(256, 256);
-  shctx.fillStyle = '#181c26';
+  shctx.fillStyle = '#141a28';
   shctx.fillRect(0, 0, 256, 256);
-  shctx.fillStyle = '#0f172a';
-  shctx.fillRect(0, 0, 256, 36);
-  shctx.fillStyle = '#38bdf8';
-  shctx.fillRect(24, 42, 208, 4);
-  shctx.lineWidth = 4;
-  shctx.strokeStyle = '#020617';
-  shctx.fillStyle = '#e2e8f0';
+  shctx.fillStyle = '#0d121e';
+  shctx.fillRect(22, 24, 212, 208);
+  shctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+  shctx.lineWidth = 3;
+  shctx.strokeRect(22, 24, 212, 208);
+  // Crisp white stylized music-note / urban jump emblem
+  shctx.save();
+  shctx.translate(128, 108);
+  shctx.fillStyle = '#f8fafc';
   shctx.beginPath();
-  shctx.ellipse(128, 114, 36, 24, -0.35, 0, Math.PI * 2);
-  shctx.fill();
+  shctx.arc(-8, 18, 22, 0.2, Math.PI * 1.85);
+  shctx.lineWidth = 10;
+  shctx.strokeStyle = '#f8fafc';
   shctx.stroke();
+  shctx.fillRect(8, -42, 11, 62);
   shctx.beginPath();
-  shctx.arc(154, 78, 17, 0, Math.PI * 2);
-  shctx.fill();
-  shctx.stroke();
-  shctx.fillStyle = '#94a3b8';
-  shctx.beginPath();
-  shctx.ellipse(120, 114, 22, 12, -0.2, 0, Math.PI * 2);
-  shctx.fill();
-  shctx.fillStyle = '#020617';
-  shctx.fillRect(148, 70, 22, 8);
-  shctx.fillStyle = '#facc15';
-  shctx.beginPath();
-  shctx.moveTo(170, 74);
-  shctx.lineTo(186, 80);
-  shctx.lineTo(170, 86);
+  shctx.moveTo(8, -42);
+  shctx.quadraticCurveTo(32, -26, 36, -12);
+  shctx.lineTo(26, -6);
+  shctx.quadraticCurveTo(22, -16, 8, -26);
   shctx.closePath();
   shctx.fill();
-  shctx.fillStyle = '#f8fafc';
-  shctx.font = '900 28px sans-serif';
-  shctx.textAlign = 'center';
-  shctx.fillText('PATTAYA', 128, 184);
+  shctx.restore();
+  // Cyan subtle accent shadow behind emblem
   shctx.fillStyle = '#38bdf8';
-  shctx.font = '800 18px "Noto Sans JP", sans-serif';
-  shctx.fillText('東京ラッシュ', 128, 212);
+  shctx.fillRect(58, 152, 140, 3);
+  shctx.fillStyle = '#f8fafc';
+  shctx.font = '900 34px sans-serif';
+  shctx.textAlign = 'center';
+  shctx.fillText('JUMP', 128, 198);
   const pigeonShirt = finalizeColorTexture(sc, aniso);
 
   // 9. Camo shorts texture
@@ -1512,10 +1548,287 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
   wdCtx.fillText('WEED', 64, 92);
   const weedLabel = finalizeColorTexture(wdC, aniso);
 
+  // 39. Pebbled Pigskin Brown Football Leather (Stage 5)
+  const [fbC, fbCtx] = makeCanvas(256, 256);
+  fbCtx.fillStyle = '#7c2d12';
+  fbCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1400; i++) {
+    const px = (Math.sin(i * 12.9898) * 43758.5453) % 1;
+    const py = (Math.sin(i * 78.233) * 43758.5453) % 1;
+    const x = Math.abs(px) * 256;
+    const y = Math.abs(py) * 256;
+    fbCtx.fillStyle = i % 3 === 0 ? '#9a3412' : i % 2 === 0 ? '#5c1d0c' : '#6c2410';
+    fbCtx.beginPath();
+    fbCtx.arc(x, y, 1.5 + (i % 2) * 0.7, 0, Math.PI * 2);
+    fbCtx.fill();
+  }
+  fbCtx.strokeStyle = '#451206';
+  fbCtx.lineWidth = 3;
+  [0, 64, 128, 192].forEach((xLine) => {
+    fbCtx.beginPath();
+    fbCtx.moveTo(xLine, 0);
+    fbCtx.lineTo(xLine, 256);
+    fbCtx.stroke();
+  });
+  const footballLeather = finalizeColorTexture(fbC, aniso);
+
+  // 40. Stage 2 Cute Patterned Comedy Underwear Textures (Duck, Mouse, Star Bunny, Berry Chick)
+  const makeUnderwearPrint = (
+    bgHex: string,
+    accentHex: string,
+    motif: 'duck' | 'mouse' | 'star' | 'berry'
+  ): THREE.Texture => {
+    const [uc, uctx] = makeCanvas(256, 256);
+    uctx.fillStyle = bgHex;
+    uctx.fillRect(0, 0, 256, 256);
+
+    // Subtle gingham/polka dot trim backdrop
+    uctx.fillStyle = accentHex;
+    uctx.globalAlpha = 0.25;
+    for (let y = 16; y < 256; y += 32) {
+      for (let x = 16; x < 256; x += 32) {
+        uctx.beginPath();
+        uctx.arc(x, y, 3.5, 0, Math.PI * 2);
+        uctx.fill();
+      }
+    }
+    uctx.globalAlpha = 1;
+
+    const coords = [
+      [54, 62],
+      [190, 66],
+      [122, 134],
+      [54, 202],
+      [194, 202],
+    ];
+
+    for (const [cx, cy] of coords) {
+      if (motif === 'duck') {
+        // Cute yellow-orange rubber duckling
+        uctx.fillStyle = '#facc15';
+        uctx.beginPath();
+        uctx.ellipse(cx, cy + 8, 18, 13, 0, 0, Math.PI * 2);
+        uctx.fill();
+        uctx.beginPath();
+        uctx.arc(cx - 8, cy - 8, 11, 0, Math.PI * 2);
+        uctx.fill();
+        uctx.strokeStyle = '#ca8a04';
+        uctx.lineWidth = 2;
+        uctx.stroke();
+        // Orange beak
+        uctx.fillStyle = '#f97316';
+        uctx.beginPath();
+        uctx.ellipse(cx - 20, cy - 6, 7, 4, -0.1, 0, Math.PI * 2);
+        uctx.fill();
+        // Eye + rosy cheek
+        uctx.fillStyle = '#0f172a';
+        uctx.beginPath();
+        uctx.arc(cx - 11, cy - 11, 2.3, 0, Math.PI * 2);
+        uctx.fill();
+        uctx.fillStyle = '#fb7185';
+        uctx.beginPath();
+        uctx.arc(cx - 5, cy - 5, 3, 0, Math.PI * 2);
+        uctx.fill();
+      } else if (motif === 'mouse') {
+        // Cute chubby mouse with round ears, pink nose & whiskers
+        uctx.fillStyle = '#f8fafc';
+        uctx.beginPath();
+        uctx.arc(cx - 12, cy - 12, 8.5, 0, Math.PI * 2);
+        uctx.arc(cx + 12, cy - 12, 8.5, 0, Math.PI * 2);
+        uctx.fill();
+        uctx.fillStyle = '#f472b6';
+        uctx.beginPath();
+        uctx.arc(cx - 12, cy - 12, 4.5, 0, Math.PI * 2);
+        uctx.arc(cx + 12, cy - 12, 4.5, 0, Math.PI * 2);
+        uctx.fill();
+        uctx.fillStyle = '#ffffff';
+        uctx.beginPath();
+        uctx.ellipse(cx, cy + 4, 15, 13, 0, 0, Math.PI * 2);
+        uctx.fill();
+        uctx.strokeStyle = '#64748b';
+        uctx.lineWidth = 1.8;
+        uctx.stroke();
+        // Eyes + pink nose + whiskers
+        uctx.fillStyle = '#0f172a';
+        uctx.beginPath();
+        uctx.arc(cx - 5.5, cy, 2.2, 0, Math.PI * 2);
+        uctx.arc(cx + 5.5, cy, 2.2, 0, Math.PI * 2);
+        uctx.fill();
+        uctx.fillStyle = '#ec4899';
+        uctx.beginPath();
+        uctx.arc(cx, cy + 5, 3.2, 0, Math.PI * 2);
+        uctx.fill();
+        uctx.strokeStyle = '#475569';
+        uctx.lineWidth = 1.4;
+        [-1, 1].forEach((s) => {
+          uctx.beginPath();
+          uctx.moveTo(cx + s * 6, cy + 5);
+          uctx.lineTo(cx + s * 19, cy + 2);
+          uctx.moveTo(cx + s * 6, cy + 7);
+          uctx.lineTo(cx + s * 19, cy + 9);
+          uctx.stroke();
+        });
+      } else if (motif === 'star') {
+        // Kawaii sparkly star & mini moon
+        uctx.fillStyle = '#fef08a';
+        uctx.strokeStyle = '#9333ea';
+        uctx.lineWidth = 2;
+        uctx.beginPath();
+        for (let p = 0; p < 10; p++) {
+          const rad = p % 2 === 0 ? 17 : 7.5;
+          const a = (p / 10) * Math.PI * 2 - Math.PI / 2;
+          const sx = cx + Math.cos(a) * rad;
+          const sy = cy + Math.sin(a) * rad;
+          if (p === 0) uctx.moveTo(sx, sy);
+          else uctx.lineTo(sx, sy);
+        }
+        uctx.closePath();
+        uctx.fill();
+        uctx.stroke();
+        uctx.fillStyle = '#0f172a';
+        uctx.beginPath();
+        uctx.arc(cx - 4, cy - 1, 2, 0, Math.PI * 2);
+        uctx.arc(cx + 4, cy - 1, 2, 0, Math.PI * 2);
+        uctx.fill();
+      } else {
+        // Sweet strawberry & leaf
+        uctx.fillStyle = '#e11d48';
+        uctx.beginPath();
+        uctx.moveTo(cx, cy + 16);
+        uctx.bezierCurveTo(cx - 18, cy + 4, cx - 14, cy - 12, cx, cy - 10);
+        uctx.bezierCurveTo(cx + 14, cy - 12, cx + 18, cy + 4, cx, cy + 16);
+        uctx.fill();
+        uctx.fillStyle = '#22c55e';
+        uctx.beginPath();
+        uctx.ellipse(cx - 5, cy - 12, 7, 3.5, -0.35, 0, Math.PI * 2);
+        uctx.ellipse(cx + 5, cy - 12, 7, 3.5, 0.35, 0, Math.PI * 2);
+        uctx.fill();
+        uctx.fillStyle = '#fef08a';
+        [[-5, -2], [5, -1], [0, 5], [-4, 8], [4, 7]].forEach(([sx, sy]) => {
+          uctx.beginPath();
+          uctx.arc(cx + sx, cy + sy, 1.5, 0, Math.PI * 2);
+          uctx.fill();
+        });
+      }
+    }
+
+    const tex = finalizeColorTexture(uc, aniso);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 1);
+    return tex;
+  };
+
+  const underwearDuckYellow = makeUnderwearPrint('#fef08a', '#f97316', 'duck');
+  const underwearMouseMint = makeUnderwearPrint('#6ee7b7', '#0ea5e9', 'mouse');
+  const underwearStarLavender = makeUnderwearPrint('#e9d5ff', '#ec4899', 'star');
+  const underwearBerryCoral = makeUnderwearPrint('#fecdd3', '#f43f5e', 'berry');
+
+  // 34. Stage 1 Parked Silver Brushed-Steel Commuter Train Exterior (Deep Steel + Blue/Gold Bands + Warm Cabin Windows)
+  const [st1C, st1Ctx] = makeCanvas(512, 160);
+  const st1Metal = st1Ctx.createLinearGradient(0, 0, 0, 160);
+  st1Metal.addColorStop(0, '#475569');
+  st1Metal.addColorStop(0.18, '#94a3b8');
+  st1Metal.addColorStop(0.55, '#64748b');
+  st1Metal.addColorStop(0.85, '#475569');
+  st1Metal.addColorStop(1, '#1e293b');
+  st1Ctx.fillStyle = st1Metal;
+  st1Ctx.fillRect(0, 0, 512, 160);
+  // Subtle horizontal brushed stainless rib lines
+  st1Ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+  for (let y = 14; y < 152; y += 6) {
+    st1Ctx.fillRect(0, y, 512, 1);
+  }
+  // Royal-blue + golden-yellow horizontal commuter waist stripes
+  st1Ctx.fillStyle = '#1e3a8a';
+  st1Ctx.fillRect(0, 100, 512, 22);
+  st1Ctx.fillStyle = '#eab308';
+  st1Ctx.fillRect(0, 123, 512, 6);
+  st1Ctx.fillStyle = '#1e3a8a';
+  st1Ctx.fillRect(0, 16, 512, 7);
+  // Warm illuminated interior passenger windows & stainless doors with recessed seat shadows
+  for (let wIdx = 0; wIdx < 4; wIdx++) {
+    const bx = 10 + wIdx * 126;
+    // Double passenger door recessed bay
+    st1Ctx.fillStyle = '#334155';
+    st1Ctx.fillRect(bx, 28, 34, 120);
+    st1Ctx.strokeStyle = '#0f172a';
+    st1Ctx.lineWidth = 2.5;
+    st1Ctx.strokeRect(bx, 28, 34, 120);
+    st1Ctx.fillStyle = '#090d16';
+    st1Ctx.fillRect(bx + 16, 28, 2.5, 120);
+    // Warm lit door windows
+    [bx + 3, bx + 20].forEach((dx) => {
+      const dg = st1Ctx.createLinearGradient(dx, 36, dx, 84);
+      dg.addColorStop(0, '#fef3c7');
+      dg.addColorStop(0.55, '#fbbf24');
+      dg.addColorStop(1, '#78350f');
+      st1Ctx.fillStyle = dg;
+      st1Ctx.fillRect(dx, 36, 11, 48);
+    });
+    // Wide panoramic passenger window with warm golden cabin glow + seat silhouettes
+    const px = bx + 42;
+    st1Ctx.fillStyle = '#0f172a';
+    st1Ctx.fillRect(px - 2, 33, 78, 56);
+    const wg = st1Ctx.createLinearGradient(px, 35, px, 87);
+    wg.addColorStop(0, '#fef9c3');
+    wg.addColorStop(0.42, '#f59e0b');
+    wg.addColorStop(0.78, '#78350f');
+    wg.addColorStop(1, '#1e293b');
+    st1Ctx.fillStyle = wg;
+    st1Ctx.fillRect(px, 35, 74, 52);
+    // Hanging commuter hand straps + seat backs silhouette inside window
+    st1Ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+    st1Ctx.fillRect(px, 70, 74, 17);
+    for (let s = 0; s < 5; s++) {
+      st1Ctx.fillRect(px + 7 + s * 14, 38, 2, 11);
+    }
+    // Mullion divider bar
+    st1Ctx.fillStyle = '#1e293b';
+    st1Ctx.fillRect(px + 35, 35, 4, 52);
+    // Crisp window sheen
+    st1Ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    st1Ctx.beginPath();
+    st1Ctx.moveTo(px, 35);
+    st1Ctx.lineTo(px + 24, 35);
+    st1Ctx.lineTo(px + 6, 87);
+    st1Ctx.lineTo(px, 87);
+    st1Ctx.closePath();
+    st1Ctx.fill();
+  }
+  const stage1CommuterBody = finalizeColorTexture(st1C, aniso, 2, 1);
+
+  // 35. Stage 1 Deep Navy-Twilight Sunset Horizon Sky Backdrop Texture (Rich contrast, zero washout)
+  const [skyC, skyCtx] = makeCanvas(512, 512);
+  const sunsetGrad = skyCtx.createLinearGradient(0, 0, 0, 512);
+  sunsetGrad.addColorStop(0.0, '#040917');
+  sunsetGrad.addColorStop(0.26, '#0b1a3a');
+  sunsetGrad.addColorStop(0.48, '#1b2c58');
+  sunsetGrad.addColorStop(0.64, '#4c345a');
+  sunsetGrad.addColorStop(0.78, '#b55433');
+  sunsetGrad.addColorStop(0.88, '#ea8c38');
+  sunsetGrad.addColorStop(0.95, '#fbbf24');
+  sunsetGrad.addColorStop(1.0, '#0b1220');
+  skyCtx.fillStyle = sunsetGrad;
+  skyCtx.fillRect(0, 0, 512, 512);
+  // Subtle dramatic twilight cloud ribbons
+  for (let c = 0; c < 14; c++) {
+    const cx = ((c * 97) % 460) + 26;
+    const cy = 270 + ((c * 31) % 140);
+    const cw = 90 + (c % 4) * 35;
+    const wisp = skyCtx.createRadialGradient(cx, cy, 4, cx, cy, cw);
+    wisp.addColorStop(0, c % 2 === 0 ? 'rgba(251, 191, 36, 0.22)' : 'rgba(234, 88, 12, 0.18)');
+    wisp.addColorStop(1, 'rgba(255, 200, 120, 0)');
+    skyCtx.fillStyle = wisp;
+    skyCtx.fillRect(cx - cw, cy - 22, cw * 2, 44);
+  }
+  const stage1SunsetSky = finalizeColorTexture(skyC, aniso);
+
   const all: THREE.Texture[] = [
     floorTile,
     floorNormal,
     floorRoughness,
+    floorAO,
     fabricNormal,
     metalNormal,
     lightShaft,
@@ -1572,12 +1885,20 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     shibuyaPoster,
     beerLabel,
     weedLabel,
+    footballLeather,
+    underwearDuckYellow,
+    underwearMouseMint,
+    underwearStarLavender,
+    underwearBerryCoral,
+    stage1CommuterBody,
+    stage1SunsetSky,
   ];
 
   return {
     floorTile,
     floorNormal,
     floorRoughness,
+    floorAO,
     fabricNormal,
     metalNormal,
     lightShaft,
@@ -1634,6 +1955,13 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     shibuyaPoster,
     beerLabel,
     weedLabel,
+    footballLeather,
+    underwearDuckYellow,
+    underwearMouseMint,
+    underwearStarLavender,
+    underwearBerryCoral,
+    stage1CommuterBody,
+    stage1SunsetSky,
     setAnisotropy: (nextAniso: number) => {
       const capped = Math.max(1, Math.min(8, nextAniso));
       all.forEach((t) => {
