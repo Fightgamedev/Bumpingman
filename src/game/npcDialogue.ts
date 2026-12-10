@@ -167,6 +167,30 @@ export const NPC_DIALOGUE: Record<NpcArchetype, ArchetypeDialoguePool> = {
       { jp: '伝票飛んだー！！', gloss: 'Shipping labels everywhere!!' },
     ],
   },
+  angry_commuter: {
+    near: [
+      { jp: 'おいコラ！そこをどけ！！', gloss: 'Hey! Outta my way!!' },
+      { jp: 'イライラするんだよッ！', gloss: "You're ticking me off!!" },
+      { jp: 'ぶつかってやるぞゴルァ！！', gloss: 'Gonna shoulder-check you!!' },
+    ],
+    bump: [
+      { jp: 'ぐぬぬ…やりやがったな！！', gloss: 'Grrr... you got me back!!' },
+      { jp: 'ナイスタックルじゃねーか…！', gloss: 'Whoa, solid tackle...!' },
+      { jp: 'ネクタイ曲がっただろーが！！', gloss: 'You crooked my power tie!!' },
+    ],
+  },
+  comedian: {
+    near: [
+      { jp: 'ショータイムだぜベイビー★', gloss: "It's showtime, baby★" },
+      { jp: '東京駅ドタバタ劇場〜♪', gloss: 'Tokyo Station slapstick~♪' },
+      { jp: '笑いの神が降りてきたッ！', gloss: 'Comedy gold incoming!!' },
+    ],
+    bump: [
+      { jp: 'なんじゃそりゃ〜！！最高★', gloss: 'WHAT A GAG!! BONUS★' },
+      { jp: 'くるくるヘリコプター！！', gloss: 'Helicopter spin special!!' },
+      { jp: 'コント大成功だぜーっ！！', gloss: 'Slapstick jackpot!!' },
+    ],
+  },
 };
 
 const SITUATIONAL_BUMP_DIALOGUE: Record<

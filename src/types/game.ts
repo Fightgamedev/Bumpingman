@@ -13,7 +13,9 @@ export type NpcArchetype =
   | 'station_staff'
   | 'security_guard'
   | 'delivery_worker'
-  | 'chikan_otoko';
+  | 'chikan_otoko'
+  | 'angry_commuter'
+  | 'comedian';
 
 export type NpcCategory = 'target' | 'bonus' | 'dangerous' | 'chaser' | 'obstacle';
 
@@ -196,6 +198,24 @@ export const NPC_PROFILES: Record<NpcArchetype, NpcProfile> = {
     basePoints: 0,
     speed: 3.0,
     description: 'Pushing a tall parcel cart. Moving staff obstacle — switch lanes or jump over!',
+  },
+  angry_commuter: {
+    archetype: 'angry_commuter',
+    category: 'target',
+    label: 'Angry Commuter',
+    japaneseLabel: '激怒リーマン',
+    basePoints: 260,
+    speed: 3.1,
+    description: 'Short-tempered commuter who charges in to shoulder-check you — bump back hard (+260)!',
+  },
+  comedian: {
+    archetype: 'comedian',
+    category: 'bonus',
+    label: 'Station Comedian',
+    japaneseLabel: 'お笑い芸人',
+    basePoints: 450,
+    speed: 2.35,
+    description: 'Rare flamboyant performer with slapstick spin gags, flying props & combo jackpot bonuses (+450)!',
   },
 };
 
@@ -888,6 +908,8 @@ export interface FloatingPopup {
   subtext?: string;
   variant: 'score' | 'combo' | 'perfect' | 'dodge' | 'warning' | 'danger' | 'sumo';
   createdAt: number;
+  comboCount?: number;
+  emphasis?: 'normal' | 'medium' | 'large' | 'chain';
 }
 
 export interface GameOverSummary {

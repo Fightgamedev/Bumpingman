@@ -425,7 +425,7 @@ export const TargetGuideModal: React.FC<{ onClose: () => void }> = ({
   return (
     <ModalShell
       title="CROWD & TARGET GUIDE"
-      subtitle="All 13 station characters — Stages 1–5 rules!"
+      subtitle="All 15 station characters — Stages 1–5 rules!"
       onClose={onClose}
     >
       <div className="space-y-4">

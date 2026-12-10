@@ -4,11 +4,22 @@ import { NpcBehaviorClass, NPCPhysicsConfig, RunnerNpc } from './npcTypes';
 export const MAX_CHAIN_DEPTH = 3;
 export const MAX_CHAIN_IMPACTS = 3;
 const BOWLING_COLLISION_RADIUS = 1.48;
+const MIN_SEPARATION_DIST = 0.92;
+const PAIR_COOLDOWN_SECONDS = 0.65;
+
+// Spatial Z-bucket constants (64 buckets * 2m = 128m wrap-around, zero per-frame allocations)
+const SPATIAL_BUCKET_COUNT = 64;
+const SPATIAL_BUCKET_MASK = SPATIAL_BUCKET_COUNT - 1;
+const _bucketHead = new Int16Array(SPATIAL_BUCKET_COUNT);
+let _bucketNext = new Int16Array(128);
+const _pairLastHitAt = new Map<number, number>();
 
 // Pre-allocated scratch helpers (zero GC inside game loop)
 const _dir = new THREE.Vector2();
 const _aimDir = new THREE.Vector2();
 const _srcPos = new THREE.Vector3();
+
+export type ChainReactionKind = 'knocked' | 'stumbled' | 'heavy_ricochet';
 
 export interface PlayerCollisionPhysicsResult {
   playerSpeedMultiplier: number;
@@ -23,6 +34,18 @@ export interface PairCollisionEvent {
   chainDepth: number;
   chainImpactIndex: number;
   cameraShakeIntensity: number;
+  reactionKind: ChainReactionKind;
+}
+
+export interface StepMotionOptions {
+  isStage1?: boolean;
+  playerPosZ?: number;
+}
+
+export interface CrowdBowlingOptions {
+  isStage1?: boolean;
+  elapsed?: number;
+  maxActiveRagdolls?: number;
 }
 
 interface ClassPhysicsProfile {
@@ -92,17 +115,35 @@ const CLASS_PHYSICS_PROFILES: Record<NpcBehaviorClass, ClassPhysicsProfile> = {
   },
 };
 
+function clampVec2Speed(vel: THREE.Vector3, maxSpeed: number): void {
+  const spdSq = vel.x * vel.x + vel.z * vel.z;
+  const maxSq = maxSpeed * maxSpeed;
+  if (spdSq > maxSq && spdSq > 0.0001) {
+    const scale = maxSpeed / Math.sqrt(spdSq);
+    vel.x *= scale;
+    vel.z *= scale;
+  }
+}
+
+function getPairKey(idA: number, idB: number): number {
+  return idA < idB ? (idA << 12) | idB : (idB << 12) | idA;
+}
+
 /**
  * Modular per-NPC physics controller supporting all 6 NPC classes
  * (Lightweight, Heavyweight, Aggressive, Nervous, Special, Dangerous).
- * Core physics properties (mass, knockbackResistance, etc.) are injected
- * via NPCPhysicsConfig without touching the main player movement controller.
+ * Core physics properties (mass, knockbackResistance, impactSensitivity, etc.)
+ * are injected via NPCPhysicsConfig without touching the main player movement controller.
  */
 export class NPCPhysicsController {
   private config: NPCPhysicsConfig;
 
   constructor(config: NPCPhysicsConfig) {
     this.config = config;
+  }
+
+  public static clearPairCooldowns(): void {
+    _pairLastHitAt.clear();
   }
 
   /**
@@ -141,8 +182,6 @@ export class NPCPhysicsController {
     isCrash?: boolean;
   }): number {
     const mass = Math.max(0.5, this.config.mass);
-    // Nonlinear mass curve: Lightweight (~0.75-0.95) -> ~0.44-0.50,
-    // Medium/Tourist (~1.25-1.85) -> ~0.54-0.66, Heavyweight Sumo/Cart (~3.1-3.4) -> ~0.83-0.88
     let trauma = THREE.MathUtils.clamp(0.24 + Math.pow(mass, 0.72) * 0.26, 0.34, 0.98);
 
     if (this.config.behaviorClass === 'heavyweight' && !options?.bypassedHeavy) {
@@ -204,7 +243,8 @@ export class NPCPhysicsController {
     isFever: boolean,
     isSamurai: boolean,
     nextHitToken: number,
-    crowdPool?: readonly RunnerNpc[]
+    crowdPool?: readonly RunnerNpc[],
+    isStage1 = false
   ): PlayerCollisionPhysicsResult {
     const len = Math.max(0.01, Math.hypot(dx, dz));
     _dir.set(dx / len, dz / len);
@@ -220,59 +260,130 @@ export class NPCPhysicsController {
       ? Math.max(0.45, 1 - cfg.knockbackResistance * 0.45)
       : Math.max(0.16, 1 - cfg.knockbackResistance);
 
+    const sensitivity = Math.max(0.25, cfg.impactSensitivity || 1.0);
     const massFactor = Math.pow(Math.max(0.45, cfg.mass), 0.65);
     const rawForce =
       (10.5 *
         cfg.collisionStrength *
         profile.impulseScale *
+        sensitivity *
         speedRatio *
         dashBoost *
         resistanceFactor) /
       massFactor;
 
-    const knockForce = THREE.MathUtils.clamp(rawForce, 2.8, 19.2);
+    const knockForce = THREE.MathUtils.clamp(
+      rawForce,
+      2.6,
+      Math.min(19.2, cfg.maxReactionVelocity || 19.2)
+    );
     const liftY = THREE.MathUtils.clamp(
       (6.2 * profile.liftScale * speedRatio * dashBoost * resistanceFactor) /
         Math.pow(Math.max(0.45, cfg.mass), 0.55),
-      1.8,
+      1.6,
       9.8
     );
 
-    npc.aiState = 'knocked';
-    npc.state = 'knocked';
-    npc.stateTimer = isHeavyweight && !bypassedHeavy ? 0.85 : 1.24;
     npc.chainDepth = 0;
     npc.chainRootToken = nextHitToken;
     npc.canChainCollide = cfg.canChainCollide;
     npc.hitToken = nextHitToken;
 
-    npc.knockVel.set(_dir.x * knockForce, 0, _dir.y * knockForce - (isHeavyweight ? 1.6 : 4.6));
+    // Stage 1 Heavyweight brace / stumble on non-dash hits (barely flinches like a wall!)
+    if (isStage1 && isHeavyweight && !bypassedHeavy) {
+      npc.aiState = 'stumbling';
+      npc.state = 'knocked';
+      npc.stateDuration = cfg.stumbleDuration;
+      npc.stateTimer = cfg.stumbleDuration;
+      npc.canChainCollide = false;
+      npc.knockVel.set(_dir.x * knockForce * 0.42, 0, _dir.y * knockForce * 0.38 - 1.2);
+      clampVec2Speed(npc.knockVel, cfg.maxReactionVelocity);
+      npc.knockVelY = 0;
+      npc.spinRate = (_dir.x >= 0 ? 1 : -1) * 2.5 * cfg.rotationResponse;
+      npc.rollRate = 1.8 * cfg.rotationResponse;
+      return this.computeResistanceFeedback(bypassedHeavy);
+    }
+
+    // Stage 1 Comedian special gag states on direct bump
+    if (isStage1 && npc.archetype === 'comedian' && !isSamurai) {
+      const gag = npc.comedianGag;
+      npc.comedianGagTriggered = true;
+      if (gag === 'exaggerated_stumble') {
+        npc.aiState = 'stumbling';
+        npc.state = 'knocked';
+        npc.stateDuration = cfg.stumbleDuration;
+        npc.stateTimer = cfg.stumbleDuration;
+        npc.knockVel.set(_dir.x * Math.max(8.5, knockForce * 0.85), 0, -Math.max(7.2, knockForce * 0.72));
+        clampVec2Speed(npc.knockVel, cfg.maxReactionVelocity);
+        npc.knockVelY = 0;
+        npc.spinRate = (_dir.x >= 0 ? 1 : -1) * 14 * cfg.rotationResponse;
+        npc.rollRate = 4;
+        return this.computeResistanceFeedback(bypassedHeavy);
+      }
+      if (gag === 'dramatic_knees') {
+        npc.aiState = 'comedian_gag';
+        npc.state = 'knocked';
+        npc.stateDuration = 1.05;
+        npc.stateTimer = 1.05;
+        npc.knockVel.set(_dir.x * 3.5, 0, -4.2);
+        npc.knockVelY = 2.6;
+        npc.spinRate = 3.5;
+        npc.rollRate = 0;
+        return this.computeResistanceFeedback(bypassedHeavy);
+      }
+    }
+
+    npc.aiState = 'knocked';
+    npc.state = 'knocked';
+    const knockDur = isHeavyweight && !bypassedHeavy ? 0.85 : 1.18;
+    npc.stateDuration = knockDur;
+    npc.stateTimer = knockDur;
+
+    npc.knockVel.set(
+      _dir.x * knockForce,
+      0,
+      _dir.y * knockForce - (isHeavyweight ? 1.6 : 4.6)
+    );
 
     if (crowdPool && profile.canBowlerLaunch && cfg.canChainCollide) {
       steerBowlingLaunch(npc, crowdPool);
     }
+    clampVec2Speed(npc.knockVel, cfg.maxReactionVelocity || 19.5);
 
-    npc.knockVelY = liftY;
+    npc.knockVelY =
+      isStage1 && npc.archetype === 'comedian' && npc.comedianGag === 'helicopter_spin'
+        ? Math.min(10.8, liftY * 1.25)
+        : isStage1 && npc.archetype === 'comedian' && npc.comedianGag === 'backflip_recovery'
+          ? Math.min(10.2, liftY * 1.15)
+          : liftY;
 
+    const rotScale = Math.max(0.25, cfg.rotationResponse || 1.0);
     const spinScale =
       isHeavyweight && !bypassedHeavy
         ? 0.35
-        : profile.spinScale / Math.max(0.7, cfg.mass);
+        : (profile.spinScale * rotScale) / Math.max(0.7, cfg.mass);
     const dirSign = Math.random() < 0.5 ? 1 : -1;
-    npc.spinRate = dirSign * THREE.MathUtils.clamp(14 * spinScale * dashBoost, 4, 26);
-    npc.rollRate = -dirSign * THREE.MathUtils.clamp(12 * spinScale * dashBoost, 3, 22);
+    const isHeli = isStage1 && npc.archetype === 'comedian' && npc.comedianGag === 'helicopter_spin';
+    npc.spinRate =
+      dirSign *
+      THREE.MathUtils.clamp((isHeli ? 24 : 14) * spinScale * dashBoost, 4, isHeli ? 34 : 26);
+    npc.rollRate = isHeli
+      ? 1.5
+      : -dirSign * THREE.MathUtils.clamp(12 * spinScale * dashBoost, 3, 22);
 
     return this.computeResistanceFeedback(bypassedHeavy);
   }
 
   /**
-   * Integrates airborne knockback, bounce, class-weighted friction, and Samurai split physics.
+   * Integrates airborne knockback, bounce, class-weighted friction, stumbling,
+   * getting-up recovery (Stage 1), comedian gags, and Samurai split physics.
    */
   public stepMotion(
     npc: RunnerNpc,
     delta: number,
     onDeactivate: (npc: RunnerNpc) => void,
-    groundY = 0
+    groundY = 0,
+    options?: StepMotionOptions
   ): void {
     npc.stateTimer -= delta;
 
@@ -321,15 +432,109 @@ export class NPCPhysicsController {
     }
 
     const cfg = this.config;
+    const maxVel = cfg.maxReactionVelocity || 19.5;
+    const isStage1 = Boolean(options?.isStage1);
+
+    // Stumbling stagger (keeps feet near ground with friction, then recovers to patrol!)
+    if (npc.aiState === 'stumbling') {
+      clampVec2Speed(npc.knockVel, maxVel);
+      npc.pos.x = THREE.MathUtils.clamp(npc.pos.x + npc.knockVel.x * delta, -4.65, 4.65);
+      npc.pos.z += npc.knockVel.z * delta;
+      npc.pos.y = groundY;
+      npc.knockVel.multiplyScalar(Math.exp(-5.4 * delta));
+      npc.model.root.position.copy(npc.pos);
+
+      if (npc.stateTimer <= 0) {
+        if (npc.archetype === 'comedian' && npc.comedianGag === 'exaggerated_stumble' && !npc.comedianGagTriggered) {
+          npc.comedianGagTriggered = true;
+        }
+        npc.aiState = 'patrol';
+        npc.state = 'walking';
+        npc.stateTimer = 0;
+        npc.stateDuration = 0;
+        npc.canChainCollide = cfg.canChainCollide;
+        npc.recoveryImmunityTimer = 0.75;
+        npc.baseX = THREE.MathUtils.clamp(npc.pos.x, -4.4, 4.4);
+        npc.knockVel.set(0, 0, 0);
+        npc.knockVelY = 0;
+      }
+      return;
+    }
+
+    // Getting back up recovery phase (Stage 1 only)
+    if (npc.aiState === 'getting_up') {
+      npc.knockVel.set(0, 0, 0);
+      npc.knockVelY = 0;
+      npc.pos.y = groundY;
+      npc.model.root.position.copy(npc.pos);
+
+      if (npc.stateTimer <= 0) {
+        npc.aiState = 'patrol';
+        npc.state = 'walking';
+        npc.stateTimer = 0;
+        npc.stateDuration = 0;
+        npc.canChainCollide = cfg.canChainCollide;
+        npc.recoveryImmunityTimer = 1.1;
+        npc.baseX = THREE.MathUtils.clamp(npc.pos.x, -4.4, 4.4);
+        npc.model.rig.rotation.set(0, 0, 0);
+        npc.model.rig.position.set(0, 0, 0);
+      }
+      return;
+    }
+
+    // Comedian theatrical pose/motion (e.g. dramatic knees)
+    if (npc.aiState === 'comedian_gag') {
+      npc.knockVelY -= 22 * delta;
+      clampVec2Speed(npc.knockVel, maxVel);
+      npc.pos.x = THREE.MathUtils.clamp(npc.pos.x + npc.knockVel.x * delta, -4.65, 4.65);
+      npc.pos.z += npc.knockVel.z * delta;
+      npc.pos.y += npc.knockVelY * delta;
+      if (npc.pos.y <= groundY) {
+        npc.pos.y = groundY;
+        npc.knockVelY = 0;
+        npc.knockVel.multiplyScalar(Math.exp(-7.5 * delta));
+      }
+      npc.model.root.position.copy(npc.pos);
+
+      if (npc.stateTimer <= 0) {
+        const playerPosZ = options?.playerPosZ;
+        if (isStage1 && playerPosZ !== undefined && npc.pos.z < playerPosZ - 2.2) {
+          const getupDur = Math.max(0.42, cfg.recoveryTime * 0.5);
+          npc.aiState = 'getting_up';
+          npc.state = 'walking';
+          npc.stateDuration = getupDur;
+          npc.stateTimer = getupDur;
+          npc.knockVel.set(0, 0, 0);
+          npc.knockVelY = 0;
+        } else {
+          onDeactivate(npc);
+        }
+      }
+      return;
+    }
+
+    // Standard knocked airborne/sliding physics
     const profile = CLASS_PHYSICS_PROFILES[cfg.behaviorClass];
     const isBowler = npc.canChainCollide && npc.chainDepth < MAX_CHAIN_DEPTH;
     const groundFriction =
-      isBowler && profile.canBowlerLaunch ? profile.groundFriction : Math.max(profile.groundFriction, 5.2);
+      isBowler && profile.canBowlerLaunch
+        ? profile.groundFriction
+        : Math.max(profile.groundFriction, 5.2);
 
+    clampVec2Speed(npc.knockVel, maxVel);
     npc.knockVelY -= 25 * delta;
     npc.pos.x += npc.knockVel.x * delta;
     npc.pos.z += npc.knockVel.z * delta;
     npc.pos.y += npc.knockVelY * delta;
+
+    // Contain laterally within station concourse bounds with soft wall bounce
+    if (npc.pos.x < -4.75) {
+      npc.pos.x = -4.75;
+      npc.knockVel.x = Math.abs(npc.knockVel.x) * 0.45;
+    } else if (npc.pos.x > 4.75) {
+      npc.pos.x = 4.75;
+      npc.knockVel.x = -Math.abs(npc.knockVel.x) * 0.45;
+    }
 
     if (npc.pos.y <= groundY) {
       npc.pos.y = groundY;
@@ -345,24 +550,87 @@ export class NPCPhysicsController {
     }
 
     npc.model.root.position.copy(npc.pos);
+
     if (npc.stateTimer <= 0) {
-      onDeactivate(npc);
+      if (isStage1) {
+        const playerPosZ = options?.playerPosZ;
+        const speedHoriz = Math.hypot(npc.knockVel.x, npc.knockVel.z);
+        const isAheadSafe =
+          playerPosZ !== undefined &&
+          npc.pos.z < playerPosZ - 2.4 &&
+          Math.abs(npc.pos.x) <= 4.7;
+
+        if (!isAheadSafe) {
+          onDeactivate(npc);
+          return;
+        }
+        // Let airborne tumble settle onto floor before standing back up (capped at -0.45s grace)
+        if ((npc.pos.y <= groundY + 0.12 && speedHoriz < 3.2) || npc.stateTimer <= -0.45) {
+          const isBackflipComedian =
+            npc.archetype === 'comedian' && npc.comedianGag === 'backflip_recovery';
+          const getupDur = isBackflipComedian
+            ? 0.36
+            : Math.max(0.46, cfg.recoveryTime * 0.56);
+          npc.aiState = 'getting_up';
+          npc.state = 'walking';
+          npc.stateDuration = getupDur;
+          npc.stateTimer = getupDur;
+          npc.knockVel.set(0, 0, 0);
+          npc.knockVelY = 0;
+          npc.pos.y = groundY;
+        }
+      } else {
+        onDeactivate(npc);
+      }
     }
   }
 
   /**
-   * Detects NPC-to-NPC bowling collisions from knocked Lightweight/Nervous/Special
-   * projectiles or panicking Nervous NPCs, solving mass-weighted 2D momentum transfer
-   * and capping each originating bowling chain at MAX_CHAIN_IMPACTS (3) nearby NPCs.
+   * Detects NPC-to-NPC bowling, stumbling, and panic collisions using a zero-GC
+   * spatial Z-bucket grid, solving mass-weighted 2D momentum transfer, anti-overlap
+   * separation, Heavyweight Wall ricochets (Stage 1), pairwise cooldowns, and
+   * capping each originating chain at MAX_CHAIN_IMPACTS & MAX_CHAIN_DEPTH.
    */
   public static resolveCrowdBowling(
     pool: RunnerNpc[],
     allocToken: () => number,
     chainImpactCounts: Map<number, number>,
-    onPairCollision: (event: PairCollisionEvent) => void
+    onPairCollision: (event: PairCollisionEvent) => void,
+    options?: CrowdBowlingOptions
   ): void {
     const len = pool.length;
+    if (len === 0) return;
+
+    if (_bucketNext.length < len) {
+      _bucketNext = new Int16Array(len);
+    }
+
+    const isStage1 = Boolean(options?.isStage1);
+    const nowSec = options?.elapsed ?? performance.now() * 0.001;
+    const maxRagdolls = options?.maxActiveRagdolls ?? 24;
     const radiusSq = BOWLING_COLLISION_RADIUS * BOWLING_COLLISION_RADIUS;
+
+    if (_pairLastHitAt.size > 380) {
+      const firstKey = _pairLastHitAt.keys().next().value;
+      if (firstKey !== undefined) _pairLastHitAt.delete(firstKey);
+    }
+
+    // Build zero-GC Z-bucket spatial partition & count active ragdolls
+    _bucketHead.fill(-1);
+    let activeRagdollCount = 0;
+    for (let i = 0; i < len; i++) {
+      const npc = pool[i];
+      if (!npc.active) {
+        _bucketNext[i] = -1;
+        continue;
+      }
+      if (npc.aiState === 'knocked' || npc.aiState === 'stumbling' || npc.aiState === 'comedian_gag') {
+        activeRagdollCount += 1;
+      }
+      const bIdx = Math.floor(npc.pos.z * 0.5) & SPATIAL_BUCKET_MASK;
+      _bucketNext[i] = _bucketHead[bIdx];
+      _bucketHead[bIdx] = i;
+    }
 
     for (let i = 0; i < len; i++) {
       const source = pool[i];
@@ -379,13 +647,20 @@ export class NPCPhysicsController {
         source.chainDepth < MAX_CHAIN_DEPTH &&
         srcSpeedSq > 1.35 * 1.35;
 
+      const isStumblingChain =
+        isStage1 &&
+        source.aiState === 'stumbling' &&
+        source.canChainCollide &&
+        source.chainDepth < MAX_CHAIN_DEPTH &&
+        srcSpeedSq > 2.2 * 2.2;
+
       const isPanickingCollision =
         source.aiState === 'panicking' &&
         srcCfg.behaviorClass === 'nervous' &&
         source.canChainCollide &&
         source.chainDepth < 1;
 
-      if (!isKnockedProjectile && !isPanickingCollision) continue;
+      if (!isKnockedProjectile && !isStumblingChain && !isPanickingCollision) continue;
 
       if (source.chainRootToken === 0) {
         source.chainRootToken = source.hitToken > 0 ? source.hitToken : allocToken();
@@ -403,98 +678,240 @@ export class NPCPhysicsController {
         _srcPos.copy(source.pos);
       }
 
-      for (let j = 0; j < len; j++) {
-        if (i === j) continue;
+      const centerBucket = Math.floor(_srcPos.z * 0.5) & SPATIAL_BUCKET_MASK;
+
+      for (let bOff = -1; bOff <= 1; bOff++) {
         if (currentImpacts >= MAX_CHAIN_IMPACTS) {
           source.canChainCollide = false;
           break;
         }
+        const bucketIdx = (centerBucket + bOff) & SPATIAL_BUCKET_MASK;
+        let j = _bucketHead[bucketIdx];
 
-        const victim = pool[j];
-        if (!victim.active || victim.aiState === 'knocked') continue;
+        while (j !== -1) {
+          const victim = pool[j];
+          j = _bucketNext[j];
 
-        const vicCfg = victim.physicsController.getConfig();
-        const vCat = vicCfg.effectiveCategory;
-        if (vCat !== 'target' && vCat !== 'bonus') continue;
-
-        const dx = victim.pos.x - _srcPos.x;
-        const dz = victim.pos.z - _srcPos.z;
-        const distSq = dx * dx + dz * dz;
-        if (distSq > radiusSq) continue;
-        if (Math.abs(_srcPos.y - victim.pos.y) > 1.85) continue;
-
-        const dist = Math.max(0.05, Math.sqrt(distSq));
-        const nx = dx / dist;
-        const nz = dz / dist;
-
-        // Mass-weighted 2D impulse exchange using injected per-instance configs
-        const m1 = Math.max(0.55, srcCfg.mass);
-        const m2 = Math.max(0.55, vicCfg.mass);
-        const victimVx = 0;
-        const victimVz = victim.walkDirZ * victim.baseSpeed;
-        const relVx = (isKnockedProjectile ? srcVelX : source.panicDirX * 6.5) - victimVx;
-        const relVz = (isKnockedProjectile ? srcVelZ : -source.baseSpeed) - victimVz;
-        const velAlongNormal = relVx * nx + relVz * nz;
-
-        const restitution = 0.72;
-        const minSpeed = isKnockedProjectile ? 6.8 : 6.0;
-        const effectiveSpeed = Math.max(minSpeed, velAlongNormal);
-        const impulseMag = ((1 + restitution) * effectiveSpeed * m1 * m2) / (m1 + m2);
-
-        const resistScale = 1 - vicCfg.knockbackResistance * 0.65;
-        const victimSpeed = THREE.MathUtils.clamp(
-          (impulseMag / m2) * resistScale,
-          4.2,
-          15.5
-        );
-
-        const nextDepth = source.chainDepth + 1;
-        currentImpacts += 1;
-        chainImpactCounts.set(rootToken, currentImpacts);
-
-        victim.aiState = 'knocked';
-        victim.state = 'knocked';
-        victim.stateTimer = 1.12;
-        victim.chainDepth = nextDepth;
-        victim.chainRootToken = rootToken;
-        victim.canChainCollide =
-          vicCfg.canChainCollide &&
-          nextDepth < MAX_CHAIN_DEPTH &&
-          currentImpacts < MAX_CHAIN_IMPACTS;
-        victim.hitToken = allocToken();
-        victim.knockVel.set(nx * victimSpeed, 0, nz * victimSpeed - 2.4);
-        victim.knockVelY = THREE.MathUtils.clamp(5.6 / Math.pow(m2, 0.45), 2.4, 7.2);
-        victim.spinRate = (Math.random() < 0.5 ? 1 : -1) * (15 + currentImpacts * 2);
-        victim.rollRate = (Math.random() < 0.5 ? 1 : -1) * 13;
-
-        if (isKnockedProjectile) {
-          const recoilSpeed = Math.min(4.8, (impulseMag / m1) * 0.45);
-          if (source.isSliced) {
-            source.upperVel.x = source.upperVel.x * 0.74 - nx * recoilSpeed;
-            source.upperVel.z = source.upperVel.z * 0.74 - nz * recoilSpeed;
-          } else {
-            source.knockVel.x = source.knockVel.x * 0.74 - nx * recoilSpeed;
-            source.knockVel.z = source.knockVel.z * 0.74 - nz * recoilSpeed;
+          if (victim.id === source.id || !victim.active) continue;
+          if (currentImpacts >= MAX_CHAIN_IMPACTS) {
+            source.canChainCollide = false;
+            break;
           }
-        } else {
-          source.panicDirX *= -1;
+          if (
+            victim.aiState === 'knocked' ||
+            victim.aiState === 'getting_up' ||
+            victim.aiState === 'comedian_gag' ||
+            victim.recoveryImmunityTimer > 0
+          ) {
+            continue;
+          }
+
+          const vicCfg = victim.physicsController.getConfig();
+          const vCat = vicCfg.effectiveCategory;
+          const isHeavyVictim = vicCfg.behaviorClass === 'heavyweight';
+
+          if (isStage1) {
+            const validStage1Victim =
+              vCat === 'target' || vCat === 'bonus' || isHeavyVictim;
+            if (!validStage1Victim) continue;
+          } else {
+            if (vCat !== 'target' && vCat !== 'bonus') continue;
+          }
+
+          const pairKey = getPairKey(source.id, victim.id);
+          const lastHitAt = _pairLastHitAt.get(pairKey);
+          if (lastHitAt !== undefined && nowSec - lastHitAt < PAIR_COOLDOWN_SECONDS) {
+            continue;
+          }
+
+          const dx = victim.pos.x - _srcPos.x;
+          const dz = victim.pos.z - _srcPos.z;
+          const distSq = dx * dx + dz * dz;
+          if (distSq > radiusSq) continue;
+          if (Math.abs(_srcPos.y - victim.pos.y) > 1.85) continue;
+
+          const dist = Math.max(0.05, Math.sqrt(distSq));
+          const nx = dx / dist;
+          const nz = dz / dist;
+
+          const m1 = Math.max(0.55, srcCfg.mass);
+          const m2 = Math.max(0.55, vicCfg.mass);
+
+          // Anti-overlap minimum separation push weighted by inverse mass
+          if (dist < MIN_SEPARATION_DIST) {
+            const overlap = MIN_SEPARATION_DIST - dist;
+            const invTotal = 1 / (m1 + m2);
+            const pushSrc = overlap * (m2 * invTotal);
+            const pushVic = overlap * (m1 * invTotal);
+            source.pos.x = THREE.MathUtils.clamp(source.pos.x - nx * pushSrc, -4.7, 4.7);
+            source.pos.z -= nz * pushSrc;
+            victim.pos.x = THREE.MathUtils.clamp(victim.pos.x + nx * pushVic, -4.7, 4.7);
+            victim.pos.z += nz * pushVic;
+          }
+
+          // Compute mass-weighted 2D relative impact velocity along normal
+          const sourceVx = isKnockedProjectile || isStumblingChain ? srcVelX : source.panicDirX * 6.5;
+          const sourceVz = isKnockedProjectile || isStumblingChain ? srcVelZ : -source.baseSpeed * 1.35;
+          const victimVz = victim.walkDirZ * victim.baseSpeed;
+          const relVx = sourceVx;
+          const relVz = sourceVz - victimVz;
+          const velAlongNormal = relVx * nx + relVz * nz;
+
+          // Impact threshold prevents tiny grazing nudges from triggering explosive chains
+          if (velAlongNormal < 1.1 && dist > 1.05) continue;
+
+          _pairLastHitAt.set(pairKey, nowSec);
+
+          const restitution = isStage1 && isHeavyVictim ? 0.88 : 0.72;
+          const minSpeed = isKnockedProjectile ? 6.8 : isStumblingChain ? 5.2 : 5.8;
+          const effectiveSpeed = Math.max(minSpeed, velAlongNormal);
+          const impulseMag = ((1 + restitution) * effectiveSpeed * m1 * m2) / (m1 + m2);
+
+          // Stage 1 Heavyweight Wall Ricochet: Heavy NPCs barely flinch while smaller NPCs bounce dramatically!
+          if (isStage1 && isHeavyVictim) {
+            currentImpacts += 1;
+            chainImpactCounts.set(rootToken, currentImpacts);
+
+            const nextDepth = source.chainDepth + 1;
+            victim.aiState = 'stumbling';
+            victim.state = 'walking';
+            victim.stateDuration = 0.42;
+            victim.stateTimer = 0.42;
+            victim.canChainCollide = false;
+            victim.hitToken = allocToken();
+            victim.chainDepth = nextDepth;
+            victim.chainRootToken = rootToken;
+            victim.knockVel.set(nx * 2.1, 0, nz * 2.1);
+            victim.knockVelY = 0;
+
+            // Bounce the lighter source violently backward/sideways off the Heavy Wall
+            const bounceSpeed = THREE.MathUtils.clamp(
+              (impulseMag / m1) * 1.15 + 3.2,
+              4.8,
+              Math.min(14.5, srcCfg.maxReactionVelocity || 14.5)
+            );
+            if (isKnockedProjectile || isStumblingChain) {
+              if (source.isSliced) {
+                source.upperVel.x = -nx * bounceSpeed;
+                source.upperVel.z = -nz * bounceSpeed;
+              } else {
+                source.knockVel.x = -nx * bounceSpeed;
+                source.knockVel.z = -nz * bounceSpeed;
+                source.knockVelY = Math.max(source.knockVelY, 4.4);
+                source.spinRate *= -1.15;
+              }
+            } else {
+              source.panicDirX = -nx >= 0 ? 1 : -1;
+              source.aiState = 'stumbling';
+              source.state = 'walking';
+              source.stateDuration = 0.48;
+              source.stateTimer = 0.48;
+              source.knockVel.set(-nx * 5.2, 0, -nz * 4.5);
+            }
+
+            if (currentImpacts >= MAX_CHAIN_IMPACTS) {
+              source.canChainCollide = false;
+            }
+
+            onPairCollision({
+              source,
+              victim,
+              chainDepth: nextDepth,
+              chainImpactIndex: currentImpacts,
+              cameraShakeIntensity: victim.physicsController.computeCameraShakeIntensity({
+                isChainReaction: true,
+              }),
+              reactionKind: 'heavy_ricochet',
+            });
+            continue;
+          }
+
+          // Respect simultaneous ragdoll cap on low/medium mobile tiers (downgrade distant/chain excess to stumble)
+          const sensitivity = Math.max(0.4, vicCfg.impactSensitivity || 1.0);
+          const resistScale = 1 - vicCfg.knockbackResistance * 0.65;
+          const victimSpeed = THREE.MathUtils.clamp(
+            (impulseMag / m2) * resistScale * sensitivity,
+            3.8,
+            Math.min(15.8, vicCfg.maxReactionVelocity || 15.8)
+          );
+
+          const nextDepth = source.chainDepth + 1;
+          currentImpacts += 1;
+          chainImpactCounts.set(rootToken, currentImpacts);
+
+          const shouldStumbleInsteadOfLaunch =
+            isStage1 &&
+            (activeRagdollCount >= maxRagdolls ||
+              (!isKnockedProjectile && victimSpeed < 7.6) ||
+              (isStumblingChain && victimSpeed < 7.2));
+
+          victim.chainDepth = nextDepth;
+          victim.chainRootToken = rootToken;
+          victim.hitToken = allocToken();
+
+          if (shouldStumbleInsteadOfLaunch) {
+            victim.aiState = 'stumbling';
+            victim.state = 'knocked';
+            victim.stateDuration = vicCfg.stumbleDuration;
+            victim.stateTimer = vicCfg.stumbleDuration;
+            victim.canChainCollide =
+              vicCfg.canChainCollide &&
+              nextDepth < MAX_CHAIN_DEPTH &&
+              currentImpacts < MAX_CHAIN_IMPACTS;
+            victim.knockVel.set(nx * victimSpeed * 0.78, 0, nz * victimSpeed * 0.78 - 1.4);
+            clampVec2Speed(victim.knockVel, vicCfg.maxReactionVelocity || 15.8);
+            victim.knockVelY = 0;
+            victim.spinRate = (Math.random() < 0.5 ? 1 : -1) * 6;
+            victim.rollRate = 3;
+          } else {
+            activeRagdollCount += 1;
+            victim.aiState = 'knocked';
+            victim.state = 'knocked';
+            victim.stateDuration = 1.12;
+            victim.stateTimer = 1.12;
+            victim.canChainCollide =
+              vicCfg.canChainCollide &&
+              nextDepth < MAX_CHAIN_DEPTH &&
+              currentImpacts < MAX_CHAIN_IMPACTS;
+            victim.knockVel.set(nx * victimSpeed, 0, nz * victimSpeed - 2.4);
+            clampVec2Speed(victim.knockVel, vicCfg.maxReactionVelocity || 16.5);
+            victim.knockVelY = THREE.MathUtils.clamp(5.6 / Math.pow(m2, 0.45), 2.4, 7.2);
+            const rotScale = vicCfg.rotationResponse || 1.0;
+            victim.spinRate =
+              (Math.random() < 0.5 ? 1 : -1) * (15 + currentImpacts * 2) * Math.min(1.5, rotScale);
+            victim.rollRate = (Math.random() < 0.5 ? 1 : -1) * 13 * Math.min(1.4, rotScale);
+          }
+
+          if (isKnockedProjectile || isStumblingChain) {
+            const recoilSpeed = Math.min(4.8, (impulseMag / m1) * 0.45);
+            if (source.isSliced) {
+              source.upperVel.x = source.upperVel.x * 0.74 - nx * recoilSpeed;
+              source.upperVel.z = source.upperVel.z * 0.74 - nz * recoilSpeed;
+            } else {
+              source.knockVel.x = source.knockVel.x * 0.74 - nx * recoilSpeed;
+              source.knockVel.z = source.knockVel.z * 0.74 - nz * recoilSpeed;
+            }
+          } else {
+            source.panicDirX *= -1;
+          }
+
+          if (currentImpacts >= MAX_CHAIN_IMPACTS) {
+            source.canChainCollide = false;
+          }
+
+          const cameraShakeIntensity = victim.physicsController.computeCameraShakeIntensity({
+            isChainReaction: true,
+          });
+
+          onPairCollision({
+            source,
+            victim,
+            chainDepth: nextDepth,
+            chainImpactIndex: currentImpacts,
+            cameraShakeIntensity,
+            reactionKind: shouldStumbleInsteadOfLaunch ? 'stumbled' : 'knocked',
+          });
         }
-
-        if (currentImpacts >= MAX_CHAIN_IMPACTS) {
-          source.canChainCollide = false;
-        }
-
-        const cameraShakeIntensity = victim.physicsController.computeCameraShakeIntensity({
-          isChainReaction: true,
-        });
-
-        onPairCollision({
-          source,
-          victim,
-          chainDepth: nextDepth,
-          chainImpactIndex: currentImpacts,
-          cameraShakeIntensity,
-        });
       }
     }
   }
@@ -512,7 +929,12 @@ function steerBowlingLaunch(source: RunnerNpc, crowdPool: readonly RunnerNpc[]):
 
   for (let i = 0; i < crowdPool.length; i++) {
     const candidate = crowdPool[i];
-    if (!candidate.active || candidate.id === source.id || candidate.aiState === 'knocked') {
+    if (
+      !candidate.active ||
+      candidate.id === source.id ||
+      candidate.aiState === 'knocked' ||
+      candidate.aiState === 'getting_up'
+    ) {
       continue;
     }
     const cat = candidate.physicsController.getConfig().effectiveCategory;
@@ -564,7 +986,8 @@ export function applyPlayerImpactPhysics(
   isFever: boolean,
   isSamurai: boolean,
   nextHitToken: number,
-  crowdPool?: readonly RunnerNpc[]
+  crowdPool?: readonly RunnerNpc[],
+  isStage1 = false
 ): PlayerCollisionPhysicsResult {
   return npc.physicsController.applyPlayerImpact(
     npc,
@@ -575,7 +998,8 @@ export function applyPlayerImpactPhysics(
     isFever,
     isSamurai,
     nextHitToken,
-    crowdPool
+    crowdPool,
+    isStage1
   );
 }
 
@@ -586,9 +1010,10 @@ export function stepKnockedNpcPhysics(
   npc: RunnerNpc,
   delta: number,
   onDeactivate: (npc: RunnerNpc) => void,
-  groundY = 0
+  groundY = 0,
+  options?: StepMotionOptions
 ): void {
-  npc.physicsController.stepMotion(npc, delta, onDeactivate, groundY);
+  npc.physicsController.stepMotion(npc, delta, onDeactivate, groundY, options);
 }
 
 /**
@@ -598,12 +1023,14 @@ export function resolveNpcPairCollisions(
   pool: RunnerNpc[],
   allocToken: () => number,
   chainImpactCounts: Map<number, number>,
-  onPairCollision: (event: PairCollisionEvent) => void
+  onPairCollision: (event: PairCollisionEvent) => void,
+  options?: CrowdBowlingOptions
 ): void {
   NPCPhysicsController.resolveCrowdBowling(
     pool,
     allocToken,
     chainImpactCounts,
-    onPairCollision
+    onPairCollision,
+    options
   );
 }

@@ -8,6 +8,32 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   return [canvas, ctx];
 }
 
+function traceRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const maybeRoundRect = (ctx as unknown as { roundRect?: (...args: number[]) => void })
+    .roundRect;
+  if (typeof maybeRoundRect === 'function') {
+    maybeRoundRect.call(ctx, x, y, w, h, r);
+    return;
+  }
+  const rad = Math.max(0, Math.min(r, Math.abs(w) * 0.5, Math.abs(h) * 0.5));
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+}
+
 function finalizeColorTexture(
   canvas: HTMLCanvasElement,
   anisotropy: number,
@@ -101,6 +127,8 @@ export interface StationTextureSet {
   vendingBlue: THREE.Texture;
   vendingRed: THREE.Texture;
   pigeonShirt: THREE.Texture;
+  stage1PigeonJacketGltf: THREE.Texture;
+  stage1WhitePyramidCapGltf: THREE.Texture;
   camoShorts: THREE.Texture;
   clockFace: THREE.Texture;
   contactShadow: THREE.Texture;
@@ -151,7 +179,25 @@ export interface StationTextureSet {
   underwearStarLavender: THREE.Texture;
   underwearBerryCoral: THREE.Texture;
   stage1CommuterBody: THREE.Texture;
+  stage1CommuterNormal: THREE.Texture;
   stage1SunsetSky: THREE.Texture;
+  stage1FloorTile: THREE.Texture;
+  stage1FloorNormal: THREE.Texture;
+  stage1FloorRoughness: THREE.Texture;
+  stage1TowerFacade: THREE.Texture;
+  stage1PosterTravel: THREE.Texture;
+  stage1QueueDecal: THREE.Texture;
+  stage2ShinjukuSky: THREE.Texture;
+  stage3KyotoSky: THREE.Texture;
+  stage4OsakaSky: THREE.Texture;
+  stage5ShibuyaSky: THREE.Texture;
+  shibuyaVideoBoardA: THREE.Texture;
+  shibuyaVideoBoardB: THREE.Texture;
+  osakaCanalNeonA: THREE.Texture;
+  osakaCanalNeonB: THREE.Texture;
+  stage1ComicBam: THREE.Texture;
+  stage1ComicDon: THREE.Texture;
+  stage1ComicChain: THREE.Texture;
   setAnisotropy: (anisotropy: number) => void;
   dispose: () => void;
 }
@@ -418,7 +464,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
   sctx.fillRect(804, 44, 72, 92);
   sctx.fillStyle = '#ffffff';
   sctx.beginPath();
-  sctx.roundRect(816, 56, 48, 64, 14);
+  traceRoundRect(sctx, 816, 56, 48, 64, 14);
   sctx.fill();
   sctx.fillStyle = '#1e3a8a';
   sctx.fillRect(824, 72, 32, 18);
@@ -583,41 +629,242 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
   const vendingBlue = makeVending('#172554', '#0284c7');
   const vendingRed = makeVending('#991b1b', '#c2410c');
 
-  // 8. Stage 1 Runner Streetwear Pullover Back Graphic ("JUMP" + Crest Mark)
+  // 8. Stage 1 Main Character Streetwear Pullover / Tee (Black Fabric + Grey Pigeon Emblem)
+  const paintBlackFleeceBase = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+    ctx.fillStyle = '#090b0f';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 650; i++) {
+      const gx = (i * 73) % w;
+      const gy = (i * 137) % h;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.022)' : 'rgba(0,0,0,0.22)';
+      ctx.fillRect(gx, gy, 2, 2);
+    }
+  };
+
+  const paintGreyPigeon = (
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    scale: number
+  ) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+
+    // Subtle charcoal drop-halo so grey feathers separate cleanly from black fabric
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.08)';
+    ctx.beginPath();
+    ctx.arc(0, 2, 54, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Legs & feet
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-8, 24);
+    ctx.lineTo(-10, 44);
+    ctx.lineTo(-19, 46);
+    ctx.moveTo(-10, 44);
+    ctx.lineTo(-3, 47);
+    ctx.moveTo(8, 24);
+    ctx.lineTo(10, 44);
+    ctx.lineTo(2, 47);
+    ctx.moveTo(10, 44);
+    ctx.lineTo(18, 46);
+    ctx.stroke();
+
+    // Tail feathers projecting back-right
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.moveTo(14, 14);
+    ctx.lineTo(50, 34);
+    ctx.lineTo(42, 41);
+    ctx.lineTo(8, 24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.moveTo(22, 18);
+    ctx.lineTo(52, 29);
+    ctx.lineTo(48, 35);
+    ctx.lineTo(18, 22);
+    ctx.closePath();
+    ctx.fill();
+
+    // Plump pigeon torso (mid grey)
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.moveTo(-26, -6);
+    ctx.bezierCurveTo(-34, 10, -24, 30, 0, 30);
+    ctx.bezierCurveTo(22, 30, 32, 16, 28, -2);
+    ctx.bezierCurveTo(22, -16, -8, -22, -26, -6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft light-grey breast highlight
+    ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath();
+    ctx.ellipse(-14, 6, 12, 16, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Neck & head
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.moveTo(-24, -4);
+    ctx.quadraticCurveTo(-26, -28, -17, -40);
+    ctx.arc(-11, -39, 11, Math.PI, Math.PI * 2);
+    ctx.quadraticCurveTo(2, -32, 2, -10);
+    ctx.closePath();
+    ctx.fill();
+
+    // Classic pigeon neck sheen collar band (subtle pale pewter)
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.ellipse(-11, -22, 10, 4.5, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#64748b';
+    ctx.beginPath();
+    ctx.ellipse(-11, -17, 11, 3.5, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Folded wing silhouette + classic twin dark-grey wing bars
+    ctx.fillStyle = '#64748b';
+    ctx.beginPath();
+    ctx.moveTo(-6, -4);
+    ctx.bezierCurveTo(14, -12, 34, 4, 34, 24);
+    ctx.bezierCurveTo(18, 28, -2, 22, -10, 10);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(4, 2);
+    ctx.quadraticCurveTo(17, 8, 24, 19);
+    ctx.moveTo(11, -2);
+    ctx.quadraticCurveTo(23, 5, 30, 17);
+    ctx.stroke();
+
+    // Upper wing light-grey highlight edge
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-5, -2);
+    ctx.quadraticCurveTo(10, -7, 22, 3);
+    ctx.stroke();
+
+    // Beak & cere
+    ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath();
+    ctx.ellipse(-20, -40, 3.6, 2.6, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.moveTo(-21, -41);
+    ctx.lineTo(-34, -37);
+    ctx.lineTo(-21, -35);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp arcade eye
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(-14.5, -41, 3.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(-15.2, -41, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  };
+
+  // Fallback procedural back-panel texture (standard CanvasTexture flipY = true)
   const [sc, shctx] = makeCanvas(256, 256);
-  shctx.fillStyle = '#141a28';
-  shctx.fillRect(0, 0, 256, 256);
-  shctx.fillStyle = '#0d121e';
-  shctx.fillRect(22, 24, 212, 208);
-  shctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
-  shctx.lineWidth = 3;
-  shctx.strokeRect(22, 24, 212, 208);
-  // Crisp white stylized music-note / urban jump emblem
-  shctx.save();
-  shctx.translate(128, 108);
-  shctx.fillStyle = '#f8fafc';
-  shctx.beginPath();
-  shctx.arc(-8, 18, 22, 0.2, Math.PI * 1.85);
-  shctx.lineWidth = 10;
-  shctx.strokeStyle = '#f8fafc';
-  shctx.stroke();
-  shctx.fillRect(8, -42, 11, 62);
-  shctx.beginPath();
-  shctx.moveTo(8, -42);
-  shctx.quadraticCurveTo(32, -26, 36, -12);
-  shctx.lineTo(26, -6);
-  shctx.quadraticCurveTo(22, -16, 8, -26);
-  shctx.closePath();
-  shctx.fill();
-  shctx.restore();
-  // Cyan subtle accent shadow behind emblem
-  shctx.fillStyle = '#38bdf8';
-  shctx.fillRect(58, 152, 140, 3);
-  shctx.fillStyle = '#f8fafc';
-  shctx.font = '900 34px sans-serif';
-  shctx.textAlign = 'center';
-  shctx.fillText('JUMP', 128, 198);
+  paintBlackFleeceBase(shctx, 256, 256);
+  paintGreyPigeon(shctx, 128, 128, 1.72);
   const pigeonShirt = finalizeColorTexture(sc, aniso);
+
+  // 8b. GLB Stage1_Jacket texture (512x512, flipY = false: back torso is u=[0.36..0.64], v=[0.32..0.72])
+  const [jGlbCanvas, jGlbCtx] = makeCanvas(512, 512);
+  paintBlackFleeceBase(jGlbCtx, 512, 512);
+  paintGreyPigeon(jGlbCtx, 256, 262, 1.32);
+  const stage1PigeonJacketGltf = finalizeColorTexture(jGlbCanvas, aniso);
+  stage1PigeonJacketGltf.flipY = false;
+  stage1PigeonJacketGltf.needsUpdate = true;
+
+  // 8c. GLB Stage1_Cap texture (512x512, flipY = false: white twill cap + green pyramid)
+  // On back crown (u ~ 0.75, v in [0.333..0.667]) and front crown (u ~ 0.25, v in [0.083..0.500]),
+  // increasing v moves UPWARD in 3D, so larger y_px is UP on the crown!
+  const [capGlbCanvas, capGlbCtx] = makeCanvas(512, 512);
+  capGlbCtx.fillStyle = '#f4f6f9';
+  capGlbCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 700; i++) {
+    const cx = (i * 67) % 512;
+    const cy = (i * 113) % 512;
+    capGlbCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.45)' : 'rgba(203,213,225,0.22)';
+    capGlbCtx.fillRect(cx, cy, 2, 2);
+  }
+  // Subtle cap crown 6-panel stitch seams in soft slate-white
+  capGlbCtx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+  capGlbCtx.lineWidth = 2;
+  for (const su of [0.167, 0.333, 0.5, 0.667, 0.833]) {
+    capGlbCtx.beginPath();
+    capGlbCtx.moveTo(su * 512, 0);
+    capGlbCtx.lineTo(su * 512, 512);
+    capGlbCtx.stroke();
+  }
+  const paintGreenPyramidFlipYFalse = (
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    baseY: number,
+    apexY: number,
+    halfW: number
+  ) => {
+    // Dark forest outline backing so green pyramid edges stay crisp against white cotton
+    ctx.fillStyle = '#14532d';
+    ctx.beginPath();
+    ctx.moveTo(cx, apexY + 4);
+    ctx.lineTo(cx - halfW - 4, baseY - 3);
+    ctx.lineTo(cx + halfW + 4, baseY - 3);
+    ctx.closePath();
+    ctx.fill();
+
+    // Left face (bright emerald green)
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.moveTo(cx, apexY);
+    ctx.lineTo(cx - halfW, baseY);
+    ctx.lineTo(cx, baseY - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Right face (deep shaded emerald green)
+    ctx.fillStyle = '#15803d';
+    ctx.beginPath();
+    ctx.moveTo(cx, apexY);
+    ctx.lineTo(cx, baseY - 6);
+    ctx.lineTo(cx + halfW, baseY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp center ridge highlight
+    ctx.strokeStyle = '#86efac';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(cx, apexY + 2);
+    ctx.lineTo(cx, baseY - 6);
+    ctx.stroke();
+  };
+  // Back crown (-Z, facing chase camera): u = 0.75 (x=384), base y_px = 192 (v=0.375), apex y_px = 318 (v=0.621)
+  paintGreenPyramidFlipYFalse(capGlbCtx, 384, 192, 318, 42);
+  // Front crown (+Z): u = 0.25 (x=128), base y_px = 96 (v=0.188), apex y_px = 216 (v=0.422)
+  paintGreenPyramidFlipYFalse(capGlbCtx, 128, 96, 216, 40);
+
+  const stage1WhitePyramidCapGltf = finalizeColorTexture(capGlbCanvas, aniso);
+  stage1WhitePyramidCapGltf.flipY = false;
+  stage1WhitePyramidCapGltf.needsUpdate = true;
 
   // 9. Camo shorts texture
   const [cc, cctx] = makeCanvas(128, 128);
@@ -640,24 +887,52 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
   }
   const camoShorts = finalizeColorTexture(cc, aniso, 2, 2);
 
-  // 10. Station Clock Face
+  // 10. Station Clock Face (08:42 rush hour hands + crisp tick marks)
   const [clkC, clkCtx] = makeCanvas(256, 256);
-  clkCtx.fillStyle = '#f8fafc';
+  const clkDial = clkCtx.createRadialGradient(128, 128, 20, 128, 128, 122);
+  clkDial.addColorStop(0, '#f1f5f9');
+  clkDial.addColorStop(0.84, '#e2e8f0');
+  clkDial.addColorStop(1, '#94a3b8');
+  clkCtx.fillStyle = clkDial;
   clkCtx.beginPath();
   clkCtx.arc(128, 128, 120, 0, Math.PI * 2);
   clkCtx.fill();
-  clkCtx.strokeStyle = '#1e293b';
+  clkCtx.strokeStyle = '#0f172a';
   clkCtx.lineWidth = 10;
   clkCtx.stroke();
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    clkCtx.strokeStyle = '#0f172a';
-    clkCtx.lineWidth = i % 3 === 0 ? 6 : 3;
+  for (let i = 0; i < 60; i++) {
+    const a = (i / 60) * Math.PI * 2 - Math.PI / 2;
+    const isHour = i % 5 === 0;
+    clkCtx.strokeStyle = isHour ? '#0f172a' : '#64748b';
+    clkCtx.lineWidth = i % 15 === 0 ? 6 : isHour ? 4 : 1.5;
     clkCtx.beginPath();
-    clkCtx.moveTo(128 + Math.cos(a) * 90, 128 + Math.sin(a) * 90);
+    clkCtx.moveTo(128 + Math.cos(a) * (isHour ? 86 : 98), 128 + Math.sin(a) * (isHour ? 86 : 98));
     clkCtx.lineTo(128 + Math.cos(a) * 108, 128 + Math.sin(a) * 108);
     clkCtx.stroke();
   }
+  // Hour hand (~8:42) & Minute hand + crisp red second sweep
+  clkCtx.lineCap = 'round';
+  clkCtx.strokeStyle = '#0f172a';
+  clkCtx.lineWidth = 7;
+  clkCtx.beginPath();
+  clkCtx.moveTo(128, 128);
+  clkCtx.lineTo(128 + Math.cos(2.42) * 58, 128 + Math.sin(2.42) * 58);
+  clkCtx.stroke();
+  clkCtx.lineWidth = 4.5;
+  clkCtx.beginPath();
+  clkCtx.moveTo(128, 128);
+  clkCtx.lineTo(128 + Math.cos(2.74) * 86, 128 + Math.sin(2.74) * 86);
+  clkCtx.stroke();
+  clkCtx.strokeStyle = '#dc2626';
+  clkCtx.lineWidth = 2.5;
+  clkCtx.beginPath();
+  clkCtx.moveTo(128, 128);
+  clkCtx.lineTo(128 + Math.cos(-0.4) * 92, 128 + Math.sin(-0.4) * 92);
+  clkCtx.stroke();
+  clkCtx.fillStyle = '#0f172a';
+  clkCtx.beginPath();
+  clkCtx.arc(128, 128, 7, 0, Math.PI * 2);
+  clkCtx.fill();
   const clockFace = finalizeColorTexture(clkC, aniso);
 
   // 11. Contact shadow
@@ -734,7 +1009,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     wGrad.addColorStop(1, '#475569');
     shkCtx.fillStyle = wGrad;
     shkCtx.beginPath();
-    shkCtx.roundRect(wx, 26, 28, 32, 7);
+    traceRoundRect(shkCtx, wx, 26, 28, 32, 7);
     shkCtx.fill();
     shkCtx.strokeStyle = '#64748b';
     shkCtx.lineWidth = 1.5;
@@ -872,7 +1147,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
   sjSctx.fillRect(804, 44, 72, 92);
   sjSctx.fillStyle = '#fef08a';
   sjSctx.beginPath();
-  sjSctx.roundRect(816, 56, 48, 64, 14);
+  traceRoundRect(sjSctx, 816, 56, 48, 64, 14);
   sjSctx.fill();
   sjSctx.fillStyle = '#881337';
   sjSctx.fillRect(824, 72, 32, 18);
@@ -947,7 +1222,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     wGrad.addColorStop(1, '#fbbf24');
     romCtx.fillStyle = wGrad;
     romCtx.beginPath();
-    romCtx.roundRect(wx, 22, 36, 38, 6);
+    traceRoundRect(romCtx, wx, 22, 36, 38, 6);
     romCtx.fill();
     romCtx.strokeStyle = '#fda4af';
     romCtx.lineWidth = 1.5;
@@ -999,7 +1274,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
   // Cute heart badge
   kwSctx.fillStyle = '#f43f5e';
   kwSctx.beginPath();
-  kwSctx.roundRect(28, 44, 112, 112, 28);
+  traceRoundRect(kwSctx, 28, 44, 112, 112, 28);
   kwSctx.fill();
   kwSctx.fillStyle = '#ffffff';
   kwSctx.font = '900 54px sans-serif';
@@ -1079,7 +1354,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     const wx = 18 + i * 48;
     kwTrCtx.fillStyle = '#3b0764';
     kwTrCtx.beginPath();
-    kwTrCtx.roundRect(wx, 22, 36, 38, 10);
+    traceRoundRect(kwTrCtx, wx, 22, 36, 38, 10);
     kwTrCtx.fill();
     kwTrCtx.strokeStyle = '#f472b6';
     kwTrCtx.lineWidth = 2;
@@ -1096,7 +1371,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
   kwPosCtx.fillRect(0, 0, 256, 384);
   kwPosCtx.fillStyle = '#ec4899';
   kwPosCtx.beginPath();
-  kwPosCtx.roundRect(18, 22, 220, 92, 22);
+  traceRoundRect(kwPosCtx, 18, 22, 220, 92, 22);
   kwPosCtx.fill();
   kwPosCtx.fillStyle = '#ffffff';
   kwPosCtx.font = '900 32px "Noto Sans JP", sans-serif';
@@ -1209,7 +1484,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     const wx = 18 + i * 48;
     smTrCtx.fillStyle = '#09090b';
     smTrCtx.beginPath();
-    smTrCtx.roundRect(wx, 22, 36, 38, 5);
+    traceRoundRect(smTrCtx, wx, 22, 36, 38, 5);
     smTrCtx.fill();
     smTrCtx.strokeStyle = '#f59e0b';
     smTrCtx.lineWidth = 2;
@@ -1255,7 +1530,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
   osSctx.fillRect(0, 238, 1024, 18);
   osSctx.fillStyle = '#f59e0b';
   osSctx.beginPath();
-  osSctx.roundRect(26, 46, 114, 114, 20);
+  traceRoundRect(osSctx, 26, 46, 114, 114, 20);
   osSctx.fill();
   osSctx.fillStyle = '#0f172a';
   osSctx.font = '900 54px "Noto Sans JP", sans-serif';
@@ -1336,7 +1611,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     const wx = 18 + i * 48;
     osTrCtx.fillStyle = '#e0f2fe';
     osTrCtx.beginPath();
-    osTrCtx.roundRect(wx, 22, 34, 38, 12);
+    traceRoundRect(osTrCtx, wx, 22, 34, 38, 12);
     osTrCtx.fill();
     osTrCtx.strokeStyle = '#f59e0b';
     osTrCtx.lineWidth = 2;
@@ -1399,7 +1674,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
   shSctx.fillRect(0, 238, 1024, 18);
   shSctx.fillStyle = '#84cc16';
   shSctx.beginPath();
-  shSctx.roundRect(26, 46, 114, 114, 20);
+  traceRoundRect(shSctx, 26, 46, 114, 114, 20);
   shSctx.fill();
   shSctx.fillStyle = '#0f172a';
   shSctx.font = '900 50px sans-serif';
@@ -1482,7 +1757,7 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     const wx = 18 + i * 48;
     ymTrCtx.fillStyle = '#0f172a';
     ymTrCtx.beginPath();
-    ymTrCtx.roundRect(wx, 22, 36, 38, 6);
+    traceRoundRect(ymTrCtx, wx, 22, 36, 38, 6);
     ymTrCtx.fill();
     ymTrCtx.strokeStyle = '#84cc16';
     ymTrCtx.lineWidth = 2;
@@ -1724,105 +1999,614 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
   const underwearStarLavender = makeUnderwearPrint('#e9d5ff', '#ec4899', 'star');
   const underwearBerryCoral = makeUnderwearPrint('#fecdd3', '#f43f5e', 'berry');
 
-  // 34. Stage 1 Parked Silver Brushed-Steel Commuter Train Exterior (Deep Steel + Blue/Gold Bands + Warm Cabin Windows)
-  const [st1C, st1Ctx] = makeCanvas(512, 160);
-  const st1Metal = st1Ctx.createLinearGradient(0, 0, 0, 160);
+  // 34. Stage 1 Parked Silver Brushed-Steel Commuter Train Exterior + Corrugated Door/Window Normal Map
+  const [st1C, st1Ctx] = makeCanvas(1024, 256);
+  const [st1H, st1HCtx] = makeCanvas(1024, 256);
+  const st1Metal = st1Ctx.createLinearGradient(0, 0, 0, 256);
   st1Metal.addColorStop(0, '#475569');
-  st1Metal.addColorStop(0.18, '#94a3b8');
-  st1Metal.addColorStop(0.55, '#64748b');
-  st1Metal.addColorStop(0.85, '#475569');
+  st1Metal.addColorStop(0.1, '#94a3b8');
+  st1Metal.addColorStop(0.28, '#cbd5e1');
+  st1Metal.addColorStop(0.55, '#8b99ab');
+  st1Metal.addColorStop(0.84, '#64748b');
   st1Metal.addColorStop(1, '#1e293b');
   st1Ctx.fillStyle = st1Metal;
-  st1Ctx.fillRect(0, 0, 512, 160);
-  // Subtle horizontal brushed stainless rib lines
-  st1Ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
-  for (let y = 14; y < 152; y += 6) {
-    st1Ctx.fillRect(0, y, 512, 1);
+  st1Ctx.fillRect(0, 0, 1024, 256);
+  st1HCtx.fillStyle = '#989898';
+  st1HCtx.fillRect(0, 0, 1024, 256);
+
+  // Subtle brushed stainless horizontal rib corrugations
+  for (let y = 16; y < 246; y += 7) {
+    st1Ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+    st1Ctx.fillRect(0, y, 1024, 1.5);
+    st1Ctx.fillStyle = 'rgba(248, 250, 252, 0.12)';
+    st1Ctx.fillRect(0, y + 2, 1024, 1);
+    st1HCtx.fillStyle = '#b4b4b4';
+    st1HCtx.fillRect(0, y, 1024, 3);
   }
-  // Royal-blue + golden-yellow horizontal commuter waist stripes
+  // Royal-navy + warm amber-gold commuter livery bands (JR East inspired)
+  st1Ctx.fillStyle = '#172554';
+  st1Ctx.fillRect(0, 162, 1024, 30);
+  st1Ctx.fillStyle = '#d97706';
+  st1Ctx.fillRect(0, 193, 1024, 9);
   st1Ctx.fillStyle = '#1e3a8a';
-  st1Ctx.fillRect(0, 100, 512, 22);
-  st1Ctx.fillStyle = '#eab308';
-  st1Ctx.fillRect(0, 123, 512, 6);
-  st1Ctx.fillStyle = '#1e3a8a';
-  st1Ctx.fillRect(0, 16, 512, 7);
-  // Warm illuminated interior passenger windows & stainless doors with recessed seat shadows
+  st1Ctx.fillRect(0, 20, 1024, 11);
+
+  // 4 Double-Door Bays + Framed Smoked Passenger Windows with Subtle Warm Interior Silhouettes
   for (let wIdx = 0; wIdx < 4; wIdx++) {
-    const bx = 10 + wIdx * 126;
-    // Double passenger door recessed bay
-    st1Ctx.fillStyle = '#334155';
-    st1Ctx.fillRect(bx, 28, 34, 120);
+    const bx = 20 + wIdx * 252;
+    // Recessed stainless double passenger door
+    st1Ctx.fillStyle = '#64748b';
+    st1Ctx.fillRect(bx, 42, 68, 196);
+    st1HCtx.fillStyle = '#5c5c5c';
+    st1HCtx.fillRect(bx, 42, 68, 196);
     st1Ctx.strokeStyle = '#0f172a';
-    st1Ctx.lineWidth = 2.5;
-    st1Ctx.strokeRect(bx, 28, 34, 120);
+    st1Ctx.lineWidth = 3;
+    st1Ctx.strokeRect(bx, 42, 68, 196);
     st1Ctx.fillStyle = '#090d16';
-    st1Ctx.fillRect(bx + 16, 28, 2.5, 120);
-    // Warm lit door windows
-    [bx + 3, bx + 20].forEach((dx) => {
-      const dg = st1Ctx.createLinearGradient(dx, 36, dx, 84);
-      dg.addColorStop(0, '#fef3c7');
-      dg.addColorStop(0.55, '#fbbf24');
-      dg.addColorStop(1, '#78350f');
+    st1Ctx.fillRect(bx + 32, 42, 4, 196);
+    // Navy waist band continues neatly across lower door
+    st1Ctx.fillStyle = '#1e3a8a';
+    st1Ctx.fillRect(bx + 2, 162, 64, 28);
+    st1Ctx.fillStyle = '#d97706';
+    st1Ctx.fillRect(bx + 2, 191, 64, 7);
+
+    // Dual smoked-glass door windows
+    [bx + 7, bx + 40].forEach((dx) => {
+      st1Ctx.fillStyle = '#0b111c';
+      st1Ctx.fillRect(dx - 2, 54, 25, 86);
+      const dg = st1Ctx.createLinearGradient(dx, 56, dx, 138);
+      dg.addColorStop(0, '#fed7aa');
+      dg.addColorStop(0.32, '#78350f');
+      dg.addColorStop(0.75, '#1e293b');
+      dg.addColorStop(1, '#090d16');
       st1Ctx.fillStyle = dg;
-      st1Ctx.fillRect(dx, 36, 11, 48);
+      st1Ctx.fillRect(dx, 56, 21, 82);
+      st1HCtx.fillStyle = '#383838';
+      st1HCtx.fillRect(dx, 56, 21, 82);
     });
-    // Wide panoramic passenger window with warm golden cabin glow + seat silhouettes
-    const px = bx + 42;
-    st1Ctx.fillStyle = '#0f172a';
-    st1Ctx.fillRect(px - 2, 33, 78, 56);
-    const wg = st1Ctx.createLinearGradient(px, 35, px, 87);
-    wg.addColorStop(0, '#fef9c3');
-    wg.addColorStop(0.42, '#f59e0b');
-    wg.addColorStop(0.78, '#78350f');
-    wg.addColorStop(1, '#1e293b');
+
+    // Wide panoramic commuter window bay (between doors)
+    const px = bx + 84;
+    st1Ctx.fillStyle = '#0b111c';
+    st1Ctx.fillRect(px - 4, 52, 156, 94);
+    st1HCtx.fillStyle = '#404040';
+    st1HCtx.fillRect(px - 4, 52, 156, 94);
+
+    // Softly lit warm commuter cabin seen through dark tinted glass
+    const wg = st1Ctx.createLinearGradient(px, 56, px, 142);
+    wg.addColorStop(0, '#fde68a');
+    wg.addColorStop(0.24, '#b45309');
+    wg.addColorStop(0.62, '#1e293b');
+    wg.addColorStop(1, '#090d16');
     st1Ctx.fillStyle = wg;
-    st1Ctx.fillRect(px, 35, 74, 52);
-    // Hanging commuter hand straps + seat backs silhouette inside window
-    st1Ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
-    st1Ctx.fillRect(px, 70, 74, 17);
-    for (let s = 0; s < 5; s++) {
-      st1Ctx.fillRect(px + 7 + s * 14, 38, 2, 11);
+    st1Ctx.fillRect(px, 56, 148, 86);
+    st1HCtx.fillStyle = '#242424';
+    st1HCtx.fillRect(px, 56, 148, 86);
+
+    // Interior ceiling light diffuser, hanging hand-straps (tsurikawa), and dark seat silhouettes
+    st1Ctx.fillStyle = 'rgba(254, 243, 199, 0.72)';
+    st1Ctx.fillRect(px + 8, 59, 132, 6);
+    st1Ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
+    st1Ctx.fillRect(px, 114, 148, 28);
+    for (let s = 0; s < 6; s++) {
+      st1Ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      st1Ctx.fillRect(px + 12 + s * 24, 65, 3, 16);
+      st1Ctx.fillStyle = 'rgba(241, 245, 249, 0.55)';
+      st1Ctx.beginPath();
+      st1Ctx.arc(px + 13.5 + s * 24, 84, 3.5, 0, Math.PI * 2);
+      st1Ctx.fill();
     }
-    // Mullion divider bar
-    st1Ctx.fillStyle = '#1e293b';
-    st1Ctx.fillRect(px + 35, 35, 4, 52);
-    // Crisp window sheen
-    st1Ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    // Center window mullion + subtle angled glass reflection
+    st1Ctx.fillStyle = '#0f172a';
+    st1Ctx.fillRect(px + 71, 56, 6, 86);
+    st1Ctx.fillStyle = 'rgba(186, 230, 253, 0.14)';
     st1Ctx.beginPath();
-    st1Ctx.moveTo(px, 35);
-    st1Ctx.lineTo(px + 24, 35);
-    st1Ctx.lineTo(px + 6, 87);
-    st1Ctx.lineTo(px, 87);
+    st1Ctx.moveTo(px, 56);
+    st1Ctx.lineTo(px + 42, 56);
+    st1Ctx.lineTo(px + 12, 142);
+    st1Ctx.lineTo(px, 142);
     st1Ctx.closePath();
     st1Ctx.fill();
-  }
-  const stage1CommuterBody = finalizeColorTexture(st1C, aniso, 2, 1);
 
-  // 35. Stage 1 Deep Navy-Twilight Sunset Horizon Sky Backdrop Texture (Rich contrast, zero washout)
-  const [skyC, skyCtx] = makeCanvas(512, 512);
+    // Small glowing electronic side destination LED board above waist stripe
+    st1Ctx.fillStyle = '#090d16';
+    st1Ctx.fillRect(px + 50, 150, 48, 10);
+    st1Ctx.fillStyle = '#fb923c';
+    st1Ctx.fillRect(px + 54, 153, 24, 4);
+    st1Ctx.fillStyle = '#4ade80';
+    st1Ctx.fillRect(px + 80, 153, 14, 4);
+  }
+  const stage1CommuterBody = finalizeColorTexture(st1C, aniso, 1, 1);
+  const stage1CommuterNormal = finalizeLinearTexture(
+    heightCanvasToNormalCanvas(st1H, 2.2),
+    aniso,
+    1,
+    1
+  );
+
+  // 35. Stage 1 Deep Indigo-to-Amber Tokyo Dusk Sunset Horizon Backdrop Texture
+  const [skyC, skyCtx] = makeCanvas(1024, 512);
   const sunsetGrad = skyCtx.createLinearGradient(0, 0, 0, 512);
-  sunsetGrad.addColorStop(0.0, '#040917');
-  sunsetGrad.addColorStop(0.26, '#0b1a3a');
-  sunsetGrad.addColorStop(0.48, '#1b2c58');
-  sunsetGrad.addColorStop(0.64, '#4c345a');
-  sunsetGrad.addColorStop(0.78, '#b55433');
-  sunsetGrad.addColorStop(0.88, '#ea8c38');
-  sunsetGrad.addColorStop(0.95, '#fbbf24');
-  sunsetGrad.addColorStop(1.0, '#0b1220');
+  sunsetGrad.addColorStop(0.0, '#040814');
+  sunsetGrad.addColorStop(0.24, '#0c1a38');
+  sunsetGrad.addColorStop(0.46, '#1c2f5c');
+  sunsetGrad.addColorStop(0.64, '#473054');
+  sunsetGrad.addColorStop(0.77, '#9a3e28');
+  sunsetGrad.addColorStop(0.88, '#d97724');
+  sunsetGrad.addColorStop(0.95, '#f59e0b');
+  sunsetGrad.addColorStop(1.0, '#0a101d');
   skyCtx.fillStyle = sunsetGrad;
-  skyCtx.fillRect(0, 0, 512, 512);
-  // Subtle dramatic twilight cloud ribbons
-  for (let c = 0; c < 14; c++) {
-    const cx = ((c * 97) % 460) + 26;
-    const cy = 270 + ((c * 31) % 140);
-    const cw = 90 + (c % 4) * 35;
-    const wisp = skyCtx.createRadialGradient(cx, cy, 4, cx, cy, cw);
-    wisp.addColorStop(0, c % 2 === 0 ? 'rgba(251, 191, 36, 0.22)' : 'rgba(234, 88, 12, 0.18)');
-    wisp.addColorStop(1, 'rgba(255, 200, 120, 0)');
+  skyCtx.fillRect(0, 0, 1024, 512);
+  // Layered dusk cloud ribbons with warm sunset under-lighting
+  for (let c = 0; c < 18; c++) {
+    const cx = ((c * 149) % 940) + 42;
+    const cy = 248 + ((c * 37) % 165);
+    const cw = 120 + (c % 5) * 48;
+    const wisp = skyCtx.createRadialGradient(cx, cy, 8, cx, cy, cw);
+    wisp.addColorStop(0, c % 2 === 0 ? 'rgba(251, 191, 36, 0.24)' : 'rgba(234, 88, 12, 0.18)');
+    wisp.addColorStop(0.6, 'rgba(71, 48, 84, 0.12)');
+    wisp.addColorStop(1, 'rgba(15, 23, 42, 0)');
     skyCtx.fillStyle = wisp;
-    skyCtx.fillRect(cx - cw, cy - 22, cw * 2, 44);
+    skyCtx.fillRect(cx - cw, cy - 26, cw * 2, 52);
   }
   const stage1SunsetSky = finalizeColorTexture(skyC, aniso);
+
+  // 35b. Stage 1 Architectural Dark-Charcoal Honed Granite Concourse Floor (Tile + Normal + Roughness)
+  const [s1FloorC, s1FCtx] = makeCanvas(1024, 1024);
+  const [s1FloorH, s1FHCtx] = makeCanvas(1024, 1024);
+  const [s1FloorR, s1FRCtx] = makeCanvas(1024, 1024);
+  s1FCtx.fillStyle = '#0c1017';
+  s1FCtx.fillRect(0, 0, 1024, 1024);
+  s1FHCtx.fillStyle = '#181818';
+  s1FHCtx.fillRect(0, 0, 1024, 1024);
+  s1FRCtx.fillStyle = '#d8d8d8';
+  s1FRCtx.fillRect(0, 0, 1024, 1024);
+
+  const slabW = 256;
+  const slabH = 128;
+  for (let row = 0; row < 8; row++) {
+    const stagger = (row % 2) * (slabW * 0.5);
+    for (let col = -1; col < 5; col++) {
+      const sx = col * slabW + stagger;
+      const sy = row * slabH;
+      const seed = ((col + 3) * 41 + row * 89) % 31;
+      const toneShift = (seed % 9) - 4;
+      const rBase = 32 + toneShift + (row % 2 === 0 ? 2 : -1);
+      const gBase = 34 + toneShift + (col % 2 === 0 ? 1 : 0);
+      const bBase = 39 + toneShift;
+
+      const sg = s1FCtx.createLinearGradient(sx, sy, sx + slabW, sy + slabH);
+      sg.addColorStop(0, `rgb(${rBase + 4}, ${gBase + 4}, ${bBase + 4})`);
+      sg.addColorStop(0.5, `rgb(${rBase}, ${gBase}, ${bBase})`);
+      sg.addColorStop(1, `rgb(${rBase - 4}, ${gBase - 4}, ${bBase - 4})`);
+      s1FCtx.fillStyle = sg;
+      s1FCtx.fillRect(sx + 2, sy + 2, slabW - 4, slabH - 4);
+
+      // Subtle architectural granite chamfered height
+      s1FHCtx.fillStyle = '#929292';
+      s1FHCtx.fillRect(sx + 2, sy + 2, slabW - 4, slabH - 4);
+      s1FHCtx.fillStyle = '#dcdcdc';
+      s1FHCtx.fillRect(sx + 6, sy + 5, slabW - 12, slabH - 10);
+
+      // Honed stone satin roughness variation (0.36..0.52) -> rich reflections without plastic sky-blue glare
+      const rVal = 92 + (seed % 34);
+      s1FRCtx.fillStyle = `rgb(${rVal}, ${rVal}, ${rVal})`;
+      s1FRCtx.fillRect(sx + 3, sy + 3, slabW - 6, slabH - 6);
+
+      // Organic granite quartz/mica speckles & faint wear polish
+      for (let m = 0; m < 64; m++) {
+        const mx = sx + 8 + ((m * 53 + row * 29 + (col + 2) * 19) % (slabW - 16));
+        const my = sy + 6 + ((m * 37 + col * 17 + row * 13) % (slabH - 12));
+        const sz = (m % 3) + 1.2;
+        s1FCtx.fillStyle =
+          m % 5 === 0
+            ? 'rgba(203, 213, 225, 0.12)'
+            : m % 3 === 0
+              ? 'rgba(8, 10, 15, 0.36)'
+              : 'rgba(148, 163, 184, 0.09)';
+        s1FCtx.fillRect(mx, my, sz, sz);
+        s1FRCtx.fillStyle = m % 2 === 0 ? 'rgba(142,142,142,0.16)' : 'rgba(68,68,68,0.16)';
+        s1FRCtx.fillRect(mx, my, sz * 3.5, sz * 1.6);
+      }
+
+      // Subtle chamfer catchlight
+      s1FCtx.strokeStyle = 'rgba(226, 232, 240, 0.06)';
+      s1FCtx.lineWidth = 1.2;
+      s1FCtx.beginPath();
+      s1FCtx.moveTo(sx + 3, sy + slabH - 3);
+      s1FCtx.lineTo(sx + 3, sy + 3);
+      s1FCtx.lineTo(sx + slabW - 3, sy + 3);
+      s1FCtx.stroke();
+    }
+  }
+  // Clean recessed stone joints
+  s1FCtx.strokeStyle = '#080a0f';
+  s1FCtx.lineWidth = 3.5;
+  s1FHCtx.strokeStyle = '#181818';
+  s1FHCtx.lineWidth = 4;
+  s1FRCtx.strokeStyle = '#e0e0e0';
+  s1FRCtx.lineWidth = 4;
+  for (let row = 0; row <= 8; row++) {
+    const y = row * slabH;
+    [s1FCtx, s1FHCtx, s1FRCtx].forEach((c) => {
+      c.beginPath();
+      c.moveTo(0, y);
+      c.lineTo(1024, y);
+      c.stroke();
+    });
+  }
+  for (let row = 0; row < 8; row++) {
+    const stagger = (row % 2) * (slabW * 0.5);
+    const y0 = row * slabH;
+    const y1 = y0 + slabH;
+    for (let col = 0; col <= 4; col++) {
+      const x = (col * slabW + stagger) % 1024;
+      [s1FCtx, s1FHCtx, s1FRCtx].forEach((c) => {
+        c.beginPath();
+        c.moveTo(x, y0);
+        c.lineTo(x, y1);
+        c.stroke();
+      });
+    }
+  }
+  const stage1FloorTile = finalizeColorTexture(s1FloorC, aniso, 2, 2);
+  const stage1FloorNormal = finalizeLinearTexture(
+    heightCanvasToNormalCanvas(s1FloorH, 2.4),
+    aniso,
+    2,
+    2
+  );
+  const stage1FloorRoughness = finalizeLinearTexture(s1FloorR, aniso, 2, 2);
+
+  // 35c. Stage 1 Tokyo Skyline High-Rise Window Grid Facade
+  const [twC, twCtx] = makeCanvas(256, 512);
+  twCtx.fillStyle = '#070b14';
+  twCtx.fillRect(0, 0, 256, 512);
+  for (let floor = 0; floor < 24; floor++) {
+    const fy = 10 + floor * 20;
+    const isMechFloor = floor === 0 || floor === 12;
+    if (isMechFloor) {
+      twCtx.fillStyle = '#111827';
+      twCtx.fillRect(10, fy, 236, 13);
+      continue;
+    }
+    for (let bay = 0; bay < 10; bay++) {
+      const wx = 12 + bay * 23;
+      const hash = (floor * 31 + bay * 17 + (floor % 5) * 11) % 23;
+      if (hash < 9) {
+        twCtx.fillStyle = '#0c1322';
+      } else if (hash < 16) {
+        twCtx.fillStyle = '#d97706';
+      } else if (hash < 20) {
+        twCtx.fillStyle = '#fbbf24';
+      } else {
+        twCtx.fillStyle = '#38bdf8';
+      }
+      twCtx.fillRect(wx, fy, 17, 11);
+    }
+  }
+  const stage1TowerFacade = finalizeColorTexture(twC, aniso, 1, 2);
+
+  // 35d. Stage 1 Travel / Railway Lightbox Poster B
+  const [tpC, tpCtx] = makeCanvas(256, 384);
+  const tpBg = tpCtx.createLinearGradient(0, 0, 0, 384);
+  tpBg.addColorStop(0, '#1e3a8a');
+  tpBg.addColorStop(0.55, '#0f172a');
+  tpBg.addColorStop(1, '#7c2d12');
+  tpCtx.fillStyle = tpBg;
+  tpCtx.fillRect(0, 0, 256, 384);
+  tpCtx.fillStyle = '#fbbf24';
+  tpCtx.beginPath();
+  tpCtx.arc(128, 136, 58, 0, Math.PI * 2);
+  tpCtx.fill();
+  // Silhouetted Mt. Fuji & Shinkansen travel graphic
+  tpCtx.fillStyle = '#0f172a';
+  tpCtx.beginPath();
+  tpCtx.moveTo(28, 224);
+  tpCtx.lineTo(104, 146);
+  tpCtx.lineTo(152, 146);
+  tpCtx.lineTo(228, 224);
+  tpCtx.closePath();
+  tpCtx.fill();
+  tpCtx.fillStyle = '#f8fafc';
+  tpCtx.beginPath();
+  tpCtx.moveTo(104, 146);
+  tpCtx.lineTo(152, 146);
+  tpCtx.lineTo(168, 166);
+  tpCtx.lineTo(142, 160);
+  tpCtx.lineTo(128, 168);
+  tpCtx.lineTo(112, 159);
+  tpCtx.lineTo(88, 166);
+  tpCtx.closePath();
+  tpCtx.fill();
+  tpCtx.fillStyle = '#f8fafc';
+  tpCtx.font = '900 28px "Noto Sans JP", sans-serif';
+  tpCtx.textAlign = 'center';
+  tpCtx.fillText('新幹線で旅へ', 128, 280);
+  tpCtx.fillStyle = '#38bdf8';
+  tpCtx.font = '800 18px sans-serif';
+  tpCtx.fillText('JR TOKYO EXPRESS', 128, 316);
+  tpCtx.fillStyle = '#f59e0b';
+  tpCtx.fillRect(28, 340, 200, 8);
+  const stage1PosterTravel = finalizeColorTexture(tpC, aniso);
+
+  // 35e. Stage 1 Platform Boarding Queue Floor Decal ("乗車口" along Train Edge)
+  const [qdC, qdCtx] = makeCanvas(256, 512);
+  qdCtx.clearRect(0, 0, 256, 512);
+  qdCtx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  qdCtx.fillRect(16, 20, 224, 472);
+  qdCtx.strokeStyle = '#38bdf8';
+  qdCtx.lineWidth = 6;
+  qdCtx.strokeRect(20, 24, 216, 464);
+  qdCtx.fillStyle = '#1e3a8a';
+  qdCtx.fillRect(24, 28, 208, 110);
+  qdCtx.fillStyle = '#f8fafc';
+  qdCtx.font = '900 44px "Noto Sans JP", sans-serif';
+  qdCtx.textAlign = 'center';
+  qdCtx.fillText('乗車口', 128, 98);
+  qdCtx.fillStyle = '#bae6fd';
+  qdCtx.font = '800 24px sans-serif';
+  qdCtx.fillText('BOARDING', 128, 184);
+  qdCtx.fillStyle = '#facc15';
+  qdCtx.font = '900 32px sans-serif';
+  qdCtx.fillText('PLAT 14', 128, 246);
+  // Double boarding lane arrows
+  [84, 172].forEach((ax) => {
+    qdCtx.fillStyle = '#38bdf8';
+    qdCtx.beginPath();
+    qdCtx.moveTo(ax, 300);
+    qdCtx.lineTo(ax - 26, 355);
+    qdCtx.lineTo(ax - 10, 355);
+    qdCtx.lineTo(ax - 10, 445);
+    qdCtx.lineTo(ax + 10, 445);
+    qdCtx.lineTo(ax + 10, 355);
+    qdCtx.lineTo(ax + 26, 355);
+    qdCtx.closePath();
+    qdCtx.fill();
+  });
+  const stage1QueueDecal = finalizeColorTexture(qdC, aniso);
+
+  // 36. Stage 2 Harajuku-Shinjuku Deep Violet-Sakura Twilight Sky
+  const [sky2C, sky2Ctx] = makeCanvas(512, 512);
+  const sky2G = sky2Ctx.createLinearGradient(0, 0, 0, 512);
+  sky2G.addColorStop(0.0, '#050414');
+  sky2G.addColorStop(0.3, '#0f0a2c');
+  sky2G.addColorStop(0.58, '#28114b');
+  sky2G.addColorStop(0.78, '#6b1d6c');
+  sky2G.addColorStop(0.9, '#db2777');
+  sky2G.addColorStop(0.96, '#f472b6');
+  sky2G.addColorStop(1.0, '#09071a');
+  sky2Ctx.fillStyle = sky2G;
+  sky2Ctx.fillRect(0, 0, 512, 512);
+  for (let c = 0; c < 12; c++) {
+    const cx = ((c * 103) % 450) + 32;
+    const cy = 280 + ((c * 37) % 130);
+    const cw = 85 + (c % 3) * 32;
+    const wisp = sky2Ctx.createRadialGradient(cx, cy, 4, cx, cy, cw);
+    wisp.addColorStop(0, c % 2 === 0 ? 'rgba(244, 114, 182, 0.22)' : 'rgba(56, 189, 248, 0.16)');
+    wisp.addColorStop(1, 'rgba(244, 114, 182, 0)');
+    sky2Ctx.fillStyle = wisp;
+    sky2Ctx.fillRect(cx - cw, cy - 20, cw * 2, 40);
+  }
+  const stage2ShinjukuSky = finalizeColorTexture(sky2C, aniso);
+
+  // 37. Stage 3 Kyoto Crimson-Amber Temple Dusk Sky
+  const [sky3C, sky3Ctx] = makeCanvas(512, 512);
+  const sky3G = sky3Ctx.createLinearGradient(0, 0, 0, 512);
+  sky3G.addColorStop(0.0, '#08050d');
+  sky3G.addColorStop(0.28, '#170b18');
+  sky3G.addColorStop(0.55, '#3b121c');
+  sky3G.addColorStop(0.76, '#882018');
+  sky3G.addColorStop(0.89, '#d97706');
+  sky3G.addColorStop(0.96, '#fbbf24');
+  sky3G.addColorStop(1.0, '#0c080a');
+  sky3Ctx.fillStyle = sky3G;
+  sky3Ctx.fillRect(0, 0, 512, 512);
+  for (let c = 0; c < 12; c++) {
+    const cx = ((c * 89) % 450) + 30;
+    const cy = 275 + ((c * 41) % 135);
+    const cw = 95 + (c % 4) * 30;
+    const wisp = sky3Ctx.createRadialGradient(cx, cy, 4, cx, cy, cw);
+    wisp.addColorStop(0, c % 2 === 0 ? 'rgba(251, 191, 36, 0.2)' : 'rgba(220, 38, 38, 0.18)');
+    wisp.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    sky3Ctx.fillStyle = wisp;
+    sky3Ctx.fillRect(cx - cw, cy - 22, cw * 2, 44);
+  }
+  const stage3KyotoSky = finalizeColorTexture(sky3C, aniso);
+
+  // 38. Stage 4 Midnight Osaka Dotonbori Indigo-Neon Sky
+  const [sky4C, sky4Ctx] = makeCanvas(512, 512);
+  const sky4G = sky4Ctx.createLinearGradient(0, 0, 0, 512);
+  sky4G.addColorStop(0.0, '#02050e');
+  sky4G.addColorStop(0.38, '#081026');
+  sky4G.addColorStop(0.68, '#141c3b');
+  sky4G.addColorStop(0.86, '#3b183a');
+  sky4G.addColorStop(0.95, '#7c2d12');
+  sky4G.addColorStop(1.0, '#040812');
+  sky4Ctx.fillStyle = sky4G;
+  sky4Ctx.fillRect(0, 0, 512, 512);
+  const stage4OsakaSky = finalizeColorTexture(sky4C, aniso);
+
+  // 39. Stage 5 Shibuya Electric Twilight-Midnight Sky
+  const [sky5C, sky5Ctx] = makeCanvas(512, 512);
+  const sky5G = sky5Ctx.createLinearGradient(0, 0, 0, 512);
+  sky5G.addColorStop(0.0, '#030712');
+  sky5G.addColorStop(0.36, '#0a1632');
+  sky5G.addColorStop(0.64, '#172554');
+  sky5G.addColorStop(0.84, '#1e3a5f');
+  sky5G.addColorStop(0.94, '#0ea5e9');
+  sky5G.addColorStop(1.0, '#060a14');
+  sky5Ctx.fillStyle = sky5G;
+  sky5Ctx.fillRect(0, 0, 512, 512);
+  const stage5ShibuyaSky = finalizeColorTexture(sky5C, aniso);
+
+  // 40. Shibuya Multi-Panel LED Video Billboards
+  const makeMegaBillboard = (
+    bgTop: string,
+    bgBot: string,
+    accentA: string,
+    accentB: string,
+    headline: string,
+    sub: string,
+    badge: string
+  ) => {
+    const [bc, bctx] = makeCanvas(512, 256);
+    const bg = bctx.createLinearGradient(0, 0, 512, 256);
+    bg.addColorStop(0, bgTop);
+    bg.addColorStop(0.55, '#090d1a');
+    bg.addColorStop(1, bgBot);
+    bctx.fillStyle = bg;
+    bctx.fillRect(0, 0, 512, 256);
+    bctx.strokeStyle = accentA;
+    bctx.lineWidth = 8;
+    bctx.strokeRect(8, 8, 496, 240);
+    bctx.fillStyle = accentB;
+    bctx.fillRect(24, 24, 150, 44);
+    bctx.fillStyle = '#090d16';
+    bctx.font = '900 24px sans-serif';
+    bctx.textAlign = 'center';
+    bctx.fillText(badge, 99, 54);
+    bctx.fillStyle = '#f8fafc';
+    bctx.font = '900 56px "Noto Sans JP", sans-serif';
+    bctx.fillText(headline, 256, 146);
+    bctx.fillStyle = accentA;
+    bctx.font = '800 28px sans-serif';
+    bctx.fillText(sub, 256, 206);
+    bctx.fillStyle = 'rgba(0,0,0,0.22)';
+    for (let y = 0; y < 256; y += 6) bctx.fillRect(0, y, 512, 2);
+    return finalizeColorTexture(bc, aniso);
+  };
+  const shibuyaVideoBoardA = makeMegaBillboard(
+    '#3b0764',
+    '#0f172a',
+    '#38bdf8',
+    '#f43f5e',
+    '渋谷109・LIVE',
+    'SHIBUYA SCRAMBLE NIGHT',
+    'LIVE 4K'
+  );
+  const shibuyaVideoBoardB = makeMegaBillboard(
+    '#064e3b',
+    '#1e1b4b',
+    '#a3e635',
+    '#facc15',
+    '山手線・東京夜',
+    'YAMANOTE EXPRESS VISION',
+    'ON AIR'
+  );
+  const osakaCanalNeonA = makeMegaBillboard(
+    '#7c2d12',
+    '#1e1b4b',
+    '#fbbf24',
+    '#ef4444',
+    '道頓堀・名物',
+    'DOTONBORI CANAL NEON',
+    'OSAKA'
+  );
+  const osakaCanalNeonB = makeMegaBillboard(
+    '#083344',
+    '#31102f',
+    '#22d3ee',
+    '#fb923c',
+    'なんば・深夜酒場',
+    'NAMBA MIDNIGHT DISTRICT',
+    '24H OPEN'
+  );
+
+  // Stage 1 Dynamic Arcade Comic Impact Burst Textures
+  const makeComicBurstTex = (
+    primaryHex: string,
+    secondaryHex: string,
+    strokeHex: string,
+    word: string,
+    subWord: string,
+    spikes: number
+  ): THREE.CanvasTexture => {
+    const [c, ctx] = makeCanvas(256, 256);
+    ctx.save();
+    ctx.translate(128, 128);
+
+    // Outer jagged comic burst
+    ctx.beginPath();
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? 116 : 64 + ((i * 7) % 15);
+      const a = (i * Math.PI) / spikes;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    const grad = ctx.createRadialGradient(0, 0, 14, 0, 0, 114);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.32, secondaryHex);
+    grad.addColorStop(1, primaryHex);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = strokeHex;
+    ctx.stroke();
+
+    // Inner bright highlight ring
+    ctx.beginPath();
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? 78 : 42;
+      const a = (i * Math.PI) / spikes + 0.12;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,255,255,0.34)';
+    ctx.fill();
+
+    // Stylized slanted arcade wordmark
+    ctx.rotate(-0.14);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 44px "Arial Black", Impact, sans-serif';
+    ctx.lineWidth = 9;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = strokeHex;
+    ctx.strokeText(word, 0, -4);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(word, 0, -4);
+
+    ctx.font = '900 22px "Noto Sans JP", "Arial Black", sans-serif';
+    ctx.lineWidth = 6;
+    ctx.strokeText(subWord, 0, 32);
+    ctx.fillStyle = secondaryHex;
+    ctx.fillText(subWord, 0, 32);
+
+    ctx.restore();
+    return finalizeColorTexture(c, aniso);
+  };
+
+  const stage1ComicBam = makeComicBurstTex(
+    '#f97316',
+    '#fde047',
+    '#0f172a',
+    'BAM!!',
+    'ドンッ!!',
+    14
+  );
+  const stage1ComicDon = makeComicBurstTex(
+    '#dc2626',
+    '#fef08a',
+    '#090d16',
+    'SMASH!!',
+    'ドゴォ!!',
+    16
+  );
+  const stage1ComicChain = makeComicBurstTex(
+    '#db2777',
+    '#38bdf8',
+    '#0f172a',
+    'CHAIN!!',
+    '連鎖!!',
+    15
+  );
 
   const all: THREE.Texture[] = [
     floorTile,
@@ -1841,6 +2625,8 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     vendingBlue,
     vendingRed,
     pigeonShirt,
+    stage1PigeonJacketGltf,
+    stage1WhitePyramidCapGltf,
     camoShorts,
     clockFace,
     contactShadow,
@@ -1891,7 +2677,25 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     underwearStarLavender,
     underwearBerryCoral,
     stage1CommuterBody,
+    stage1CommuterNormal,
     stage1SunsetSky,
+    stage1FloorTile,
+    stage1FloorNormal,
+    stage1FloorRoughness,
+    stage1TowerFacade,
+    stage1PosterTravel,
+    stage1QueueDecal,
+    stage2ShinjukuSky,
+    stage3KyotoSky,
+    stage4OsakaSky,
+    stage5ShibuyaSky,
+    shibuyaVideoBoardA,
+    shibuyaVideoBoardB,
+    osakaCanalNeonA,
+    osakaCanalNeonB,
+    stage1ComicBam,
+    stage1ComicDon,
+    stage1ComicChain,
   ];
 
   return {
@@ -1911,6 +2715,8 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     vendingBlue,
     vendingRed,
     pigeonShirt,
+    stage1PigeonJacketGltf,
+    stage1WhitePyramidCapGltf,
     camoShorts,
     clockFace,
     contactShadow,
@@ -1961,7 +2767,25 @@ export function createStationTextures(maxAnisotropy: number): StationTextureSet 
     underwearStarLavender,
     underwearBerryCoral,
     stage1CommuterBody,
+    stage1CommuterNormal,
     stage1SunsetSky,
+    stage1FloorTile,
+    stage1FloorNormal,
+    stage1FloorRoughness,
+    stage1TowerFacade,
+    stage1PosterTravel,
+    stage1QueueDecal,
+    stage2ShinjukuSky,
+    stage3KyotoSky,
+    stage4OsakaSky,
+    stage5ShibuyaSky,
+    shibuyaVideoBoardA,
+    shibuyaVideoBoardB,
+    osakaCanalNeonA,
+    osakaCanalNeonB,
+    stage1ComicBam,
+    stage1ComicDon,
+    stage1ComicChain,
     setAnisotropy: (nextAniso: number) => {
       const capped = Math.max(1, Math.min(8, nextAniso));
       all.forEach((t) => {

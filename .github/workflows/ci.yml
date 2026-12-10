@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build-and-typecheck:
-    name: Typecheck & Production Build
+    name: Typecheck, Build & Asset Check
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -36,3 +36,15 @@ jobs:
 
       - name: Vite production build
         run: bun run build
+
+      - name: Verify required GLB models and Android APK
+        run: |
+          for asset in \
+            public/assets/models/bumping_man.glb \
+            public/assets/models/npc_salaryman.glb \
+            public/assets/models/npc_tourist.glb \
+            public/assets/models/npc_headphone_guy.glb \
+            public/assets/models/npc_ramen_customer.glb \
+            BumpingMan1.apk; do
+            test -s "$asset" || { echo "Missing required artifact: $asset"; exit 1; }
+          done

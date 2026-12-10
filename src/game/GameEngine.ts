@@ -10,12 +10,12 @@ import {
   buildAmericanGaijinModel,
   buildBeerBottlePickupMesh,
   buildDrunkSalarymanModel,
-  buildPlayerModel,
   buildSakeBottlePickupMesh,
   buildSamuraiModel,
   buildSchoolKidModel,
   buildWeedPickupMesh,
 } from './characterFactory';
+import { BumpingManPlayerAdapter } from './bumpingManPlayerAdapter';
 import {
   buildRunnerWorld,
   LANE_XS,
@@ -31,9 +31,15 @@ import {
   RunnerNpc,
 } from './npcSystem';
 import {
+  Stage1ImpactStrength,
+  Stage1VfxSystem,
+} from './stage1VfxSystem';
+import { Stage1LivingCrowdSystem } from './stage1LivingCrowd';
+import {
   COMBO_RESET_SECONDS,
   ComboScoringSystem,
   getComboMultiplier,
+  getStage1ComboTierLabel,
 } from './npcComboScoring';
 import { createStationTextures, StationTextureSet } from './textures';
 import {
@@ -162,6 +168,8 @@ const CINEMATIC_GRADE_SHADER = {
     uVignette: { value: 0.22 },
     uWarmTint: { value: new THREE.Vector3(1.03, 1.0, 0.96) },
     uShadowCool: { value: new THREE.Vector3(0.0, 0.012, 0.032) },
+    uSpeedEdgeIntensity: { value: 0.0 },
+    uImpactPulse: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -177,11 +185,25 @@ const CINEMATIC_GRADE_SHADER = {
     uniform float uVignette;
     uniform vec3 uWarmTint;
     uniform vec3 uShadowCool;
+    uniform float uSpeedEdgeIntensity;
+    uniform float uImpactPulse;
     varying vec2 vUv;
 
     void main() {
+      vec2 centered = vUv - 0.5;
+      float edgeDist = length(centered);
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 col = tex.rgb;
+
+      // Subtle Stage 1 peripheral speed-fringe accent on hardware GPUs (0.0 outside Stage 1)
+      if (uSpeedEdgeIntensity > 0.001) {
+        float fringeMask = smoothstep(0.36, 0.82, edgeDist) * uSpeedEdgeIntensity;
+        vec2 radialDir = edgeDist > 0.0001 ? centered / edgeDist : vec2(0.0);
+        vec2 shift = radialDir * (0.0045 * fringeMask);
+        float rSample = texture2D(tDiffuse, clamp(vUv + shift, 0.001, 0.999)).r;
+        float bSample = texture2D(tDiffuse, clamp(vUv - shift, 0.001, 0.999)).b;
+        col = mix(col, vec3(rSample, col.g, bSample), clamp(fringeMask * 0.72, 0.0, 0.75));
+      }
 
       // Preserve crisp highlight saturation & warm-cool twilight separation in linear space
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -193,10 +215,15 @@ const CINEMATIC_GRADE_SHADER = {
       col += uShadowCool * shadowMask;
       col *= mix(vec3(1.0), uWarmTint, highlightMask);
 
+      // Subtle Stage 1 peripheral impact energy flash (0.0 outside Stage 1)
+      if (uImpactPulse > 0.001) {
+        float pulseMask = smoothstep(0.32, 0.85, edgeDist) * uImpactPulse;
+        col += vec3(0.22, 0.16, 0.08) * pulseMask;
+      }
+
       // Subtle optical edge vignette framing the concourse perspective
-      vec2 centered = vUv - 0.5;
-      float vig = 1.0 - dot(centered, centered) * uVignette;
-      col *= clamp(vig, 0.65, 1.0);
+      float vig = 1.0 - dot(centered, centered) * (uVignette + uSpeedEdgeIntensity * 0.08);
+      col *= clamp(vig, 0.62, 1.0);
 
       gl_FragColor = vec4(max(vec3(0.0), col), tex.a);
     }
@@ -257,7 +284,10 @@ export class GameEngine {
   private resourceManifestReport: ResourceManifestReport | null = null;
   private world: RunnerWorldResult;
   private npcManager: NpcManager;
+  private stage1Vfx: Stage1VfxSystem;
+  private stage1LivingCrowd: Stage1LivingCrowdSystem;
   private propDestruction: PropDestructionSystem;
+  private bumpingManAdapter: BumpingManPlayerAdapter;
   private bumpingManModel: ArticulatedCharacter;
   private schoolKidModel: ArticulatedCharacter;
   private samuraiModel: ArticulatedCharacter;
@@ -280,6 +310,7 @@ export class GameEngine {
   private atmosphereMat: THREE.PointsMaterial;
 
   private isSoftwareGl: boolean;
+  private contextLost = false;
   private detectedQualityTier: ResolvedQualityTier;
   private qualityConfig: QualityProfileConfig;
   private frameId = 0;
@@ -314,6 +345,9 @@ export class GameEngine {
   private dashTimer = 0;
   private dashCooldown = 0;
   private dashHitSomething = false;
+  private bumpVisualTimer = 0;
+  private bumpVisualSeq = 0;
+  private bumpVisualSide: -1 | 1 = 1;
   private slashAnimTimer = 0;
   private ceilingBonkCooldown = 0;
   private lastKawaiiVoiceAt = 0;
@@ -448,6 +482,15 @@ export class GameEngine {
   private camLookAt = new THREE.Vector3(0, 1.5, -13.5);
   private shakeIntensity = 0;
   private lateralBank = 0;
+  private stageBaseExposure = 0.88;
+  private stage1BaseBloom = 0.12;
+  private stage1BloomBoost = 0;
+  private stage1ShaderPulse = 0;
+  private stage1CamFovPunch = 0;
+  private stage1CamLandingDip = 0;
+  private stage1CamImpulseX = 0;
+  private stage1CamImpulseZ = 0;
+  private envProbeCache = new Map<string, THREE.Texture>();
 
   // Separated Combo & Scoring Subsystem
   private comboSystem = new ComboScoringSystem();
@@ -526,26 +569,33 @@ export class GameEngine {
     npcVoiceSfxManager.setVolume(settings.sfxVolume);
 
     const glProbe = (() => {
-      const gl = document.createElement('canvas').getContext('webgl2');
-      if (!gl) return { software: true, gpu: '' };
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param) ?? '');
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return {
-        software: /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu),
-        gpu,
-      };
+      try {
+        const probeCanvas = document.createElement('canvas');
+        const gl =
+          probeCanvas.getContext('webgl2') ??
+          probeCanvas.getContext('webgl') ??
+          (probeCanvas.getContext('experimental-webgl') as WebGLRenderingContext | null);
+        if (!gl) return { software: true, gpu: '' };
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param) ?? '');
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return {
+          software: /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu),
+          gpu,
+        };
+      } catch {
+        return { software: true, gpu: '' };
+      }
     })();
     this.isSoftwareGl = glProbe.software;
     this.detectedQualityTier = detectHardwareTier(glProbe.gpu, this.isSoftwareGl);
     const initialTier = resolveQualityTier(settings.qualityPreset, this.detectedQualityTier);
     this.qualityConfig = getQualityProfileConfig(initialTier, this.isSoftwareGl);
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && initialTier === 'high',
-      powerPreference: 'high-performance',
-    });
+    this.renderer = this.createResilientRenderer(
+      !this.isSoftwareGl && initialTier === 'high'
+    );
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
@@ -561,6 +611,16 @@ export class GameEngine {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.addEventListener(
+      'webglcontextlost',
+      this.handleContextLost,
+      false
+    );
+    this.renderer.domElement.addEventListener(
+      'webglcontextrestored',
+      this.handleContextRestored,
+      false
+    );
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -578,7 +638,7 @@ export class GameEngine {
     // Custom Tokyo Station PMREM Environment for crisp realistic reflections (falls back safely to null)
     let envVerified = false;
     try {
-      const envTex = this.createStationEnvironmentTexture();
+      const envTex = this.getStageEnvironmentTexture('tokyo-station');
       if (envTex) {
         this.scene.environment = envTex;
         envVerified = true;
@@ -617,25 +677,36 @@ export class GameEngine {
     this.scene.add(this.sunFillLight);
 
     if (!this.isSoftwareGl) {
-      this.composer = new EffectComposer(this.renderer);
-      this.composer.setPixelRatio(this.renderer.getPixelRatio());
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
-        0.26,
-        0.38,
-        0.9
-      );
-      this.bloomPass.enabled = this.qualityConfig.enableBloom;
-      this.composer.addPass(this.bloomPass);
-      this.colorGradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
-      this.colorGradePass.enabled = true;
-      this.composer.addPass(this.colorGradePass);
-      this.drunkPass = new ShaderPass(DRUNK_VISION_SHADER);
-      this.drunkPass.uniforms.uAspect.value = w / Math.max(1, h);
-      this.drunkPass.enabled = false;
-      this.composer.addPass(this.drunkPass);
-      this.composer.addPass(new OutputPass());
+      try {
+        this.composer = new EffectComposer(this.renderer);
+        this.composer.setPixelRatio(this.renderer.getPixelRatio());
+        this.composer.addPass(new RenderPass(this.scene, this.camera));
+        this.bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
+          0.26,
+          0.38,
+          0.9
+        );
+        this.bloomPass.enabled = this.qualityConfig.enableBloom;
+        this.composer.addPass(this.bloomPass);
+        this.colorGradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
+        this.colorGradePass.enabled = true;
+        this.composer.addPass(this.colorGradePass);
+        this.drunkPass = new ShaderPass(DRUNK_VISION_SHADER);
+        this.drunkPass.uniforms.uAspect.value = w / Math.max(1, h);
+        this.drunkPass.enabled = false;
+        this.composer.addPass(this.drunkPass);
+        this.composer.addPass(new OutputPass());
+      } catch (err) {
+        console.warn('[GameEngine] Post-processing fallback active:', err);
+        this.colorGradePass?.dispose();
+        this.drunkPass?.dispose();
+        this.composer?.dispose();
+        this.composer = null;
+        this.bloomPass = null;
+        this.colorGradePass = null;
+        this.drunkPass = null;
+      }
     }
 
     this.applyStageLighting('tokyo-station');
@@ -660,11 +731,16 @@ export class GameEngine {
         chunkBehind: this.qualityConfig.chunkBehind,
         showSkylineWindows: this.qualityConfig.showSkylineWindows,
         showAmbientStreaks: this.qualityConfig.showAmbientStreaks,
+        qualityTier: this.qualityConfig.tier,
       }
     );
     this.scene.add(this.world.group);
 
-    this.bumpingManModel = buildPlayerModel(this.textures);
+    this.bumpingManAdapter = new BumpingManPlayerAdapter(this.textures, {
+      enableShadows: this.qualityConfig.enableShadows,
+      maxAnisotropy: targetAniso,
+    });
+    this.bumpingManModel = this.bumpingManAdapter.character;
     this.bumpingManModel.root.position.copy(this.playerPos);
     this.bumpingManModel.root.rotation.y = this.playerYaw;
     this.scene.add(this.bumpingManModel.root);
@@ -813,16 +889,43 @@ export class GameEngine {
 
     this.npcManager = new NpcManager(this.scene, this.textures);
     this.npcManager.setMaxActiveCap(this.qualityConfig.maxActiveNpcs);
+    this.npcManager.setQualityTier(this.qualityConfig.tier);
+    this.npcManager.setVisualQualityOptions({
+      enableShadows: this.qualityConfig.enableShadows,
+      maxAnisotropy: targetAniso,
+    });
+    this.stage1Vfx = new Stage1VfxSystem(
+      this.scene,
+      this.textures,
+      this.qualityConfig.tier
+    );
+    this.stage1Vfx.setActive(true);
+    this.stage1LivingCrowd = new Stage1LivingCrowdSystem(
+      this.scene,
+      this.textures,
+      this.qualityConfig.tier
+    );
+    this.stage1LivingCrowd.setActive(this.isStage1Active());
     this.npcManager.setGroundHeightProvider((z) => this.world.getGroundY(z));
+    this.npcManager.setLevelRules(
+      this.currentLevel.onlyStaffFoul,
+      this.currentLevel.totalMeters,
+      {
+        staffBumpable: this.currentLevel.staffBumpable,
+        chikanInstantLose: this.currentLevel.chikanInstantLose,
+        isSamuraiStage: this.currentLevel.isSamuraiStage,
+        isDrunkStage: this.currentLevel.isDrunkStage,
+        isGaijinStage: this.currentLevel.isGaijinStage,
+        isStage1: this.currentLevel.id === 'tokyo-station',
+      }
+    );
     this.npcManager.seedMenuPreview(this.world.obstacles);
     this.npcManager.setIndicatorsVisible(settings.showTargetIndicators);
 
     this.propDestruction = new PropDestructionSystem(this.scene);
     this.propDestruction.setGroundHeightProvider((z) => this.world.getGroundY(z));
 
-    if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
-    }
+    this.safeCompileScene();
 
     soundEngine.setVolumes(settings.sfxVolume, settings.ambienceVolume);
     soundEngine.setRadioStation(settings.radioStation ?? 'city-pop', false);
@@ -964,9 +1067,15 @@ export class GameEngine {
       this.colorGradePass.enabled = !this.isSoftwareGl;
     }
 
-    this.textures.setAnisotropy(
-      Math.min(this.renderer.capabilities.getMaxAnisotropy(), cfg.maxAnisotropy)
+    const appliedAniso = Math.min(
+      this.renderer.capabilities.getMaxAnisotropy(),
+      cfg.maxAnisotropy
     );
+    this.textures.setAnisotropy(appliedAniso);
+    this.bumpingManAdapter.applyQuality({
+      enableShadows: cfg.enableShadows,
+      maxAnisotropy: appliedAniso,
+    });
     this.atmosphereGeo.setDrawRange(
       0,
       Math.max(12, Math.round(96 * cfg.moteRatio))
@@ -977,8 +1086,16 @@ export class GameEngine {
       chunkBehind: cfg.chunkBehind,
       showSkylineWindows: cfg.showSkylineWindows,
       showAmbientStreaks: cfg.showAmbientStreaks,
+      qualityTier: cfg.tier,
     });
     this.npcManager.setMaxActiveCap(cfg.maxActiveNpcs);
+    this.npcManager.setQualityTier(cfg.tier);
+    this.npcManager.setVisualQualityOptions({
+      enableShadows: cfg.enableShadows,
+      maxAnisotropy: appliedAniso,
+    });
+    this.stage1Vfx.setQualityTier(cfg.tier);
+    this.stage1LivingCrowd.setQualityTier(cfg.tier);
     this.handleResize();
     this.pushHudSnapshot();
   }
@@ -1001,6 +1118,7 @@ export class GameEngine {
               : this.bumpingManModel;
     this.playerModel.rig.position.set(0, 0, 0);
     this.playerModel.rig.rotation.set(0, 0, 0);
+    this.bumpingManAdapter.resetTransformsAndIdle();
     this.playerModel.root.position.copy(this.playerPos);
     this.playerModel.root.rotation.y = this.playerYaw;
     if (this.samuraiModel.slashArc) {
@@ -1050,6 +1168,7 @@ export class GameEngine {
           chunkBehind: this.qualityConfig.chunkBehind,
           showSkylineWindows: this.qualityConfig.showSkylineWindows,
           showAmbientStreaks: this.qualityConfig.showAmbientStreaks,
+          qualityTier: this.qualityConfig.tier,
         }
       );
       this.scene.add(this.world.group);
@@ -1075,9 +1194,7 @@ export class GameEngine {
               ? 0.0052
               : 0.008;
       }
-      if (!this.isSoftwareGl) {
-        this.renderer.compile(this.scene, this.camera);
-      }
+      this.safeCompileScene();
     }
 
     this.applyStageLighting(level.id);
@@ -1089,7 +1206,9 @@ export class GameEngine {
           ? 0xfbbf24
           : level.isGaijinStage
             ? 0xf87171
-            : 0xe0f2fe
+            : level.id === 'tokyo-station'
+              ? 0xfde68a
+              : 0xe0f2fe
     );
 
     this.currentLevel = level;
@@ -1102,7 +1221,15 @@ export class GameEngine {
       isSamuraiStage: level.isSamuraiStage,
       isDrunkStage: level.isDrunkStage,
       isGaijinStage: level.isGaijinStage,
+      isStage1: level.id === 'tokyo-station',
     });
+    this.stage1Vfx.setActive(level.id === 'tokyo-station');
+    const isStage1 = level.id === 'tokyo-station';
+    this.stage1LivingCrowd.setActive(isStage1);
+    if (isStage1) {
+      this.stage1LivingCrowd.reset(0);
+    }
+    this.resetStage1FxState();
   }
 
   private applyDailySetup(daily: DailyChallengeConfig): void {
@@ -1127,6 +1254,7 @@ export class GameEngine {
           chunkBehind: this.qualityConfig.chunkBehind,
           showSkylineWindows: this.qualityConfig.showSkylineWindows,
           showAmbientStreaks: this.qualityConfig.showAmbientStreaks,
+          qualityTier: this.qualityConfig.tier,
         }
       );
       this.scene.add(this.world.group);
@@ -1137,12 +1265,10 @@ export class GameEngine {
         fog.color.setHex(daily.skyColor);
         fog.density = 0.008;
       }
-      if (!this.isSoftwareGl) {
-        this.renderer.compile(this.scene, this.camera);
-      }
+      this.safeCompileScene();
     }
 
-    this.applyStageLighting('daily-challenge');
+    this.applyStageLighting('daily-challenge', daily.characterId);
 
     this.atmosphereMat.color.setHex(
       daily.characterId === 'samurai' || daily.characterId === 'drunk_salaryman'
@@ -1188,6 +1314,9 @@ export class GameEngine {
       isDrunkStage: daily.characterId === 'drunk_salaryman',
       isGaijinStage: daily.characterId === 'american_gaijin',
     });
+    this.stage1Vfx.setActive(false);
+    this.stage1LivingCrowd.setActive(false);
+    this.resetStage1FxState();
   }
 
   public previewLevel(levelId: LevelId): void {
@@ -1268,6 +1397,13 @@ export class GameEngine {
       (fx.sprite.material as THREE.SpriteMaterial).dispose();
     }
     this.starbursts = [];
+    this.stage1Vfx.setActive(this.isStage1Active());
+    this.stage1Vfx.reset();
+    this.stage1LivingCrowd.setActive(this.isStage1Active());
+    if (this.isStage1Active()) {
+      this.stage1LivingCrowd.reset(0);
+    }
+    this.resetStage1FxState();
 
     this.targetLane = 2;
     this.playerPos.set(LANE_XS[2], 0, 0);
@@ -1363,6 +1499,9 @@ export class GameEngine {
     }
 
     this.stumbleTimer = 0;
+    this.bumpVisualTimer = 0;
+    this.bumpVisualSeq = 0;
+    this.bumpVisualSide = 1;
     this.invulnTimer = 0;
     this.escalatorBoostTimer = 0;
     this.comboCharge = 0;
@@ -1389,8 +1528,13 @@ export class GameEngine {
     this.playerModel.rig.rotation.set(0, 0, 0);
     this.playerModel.leftArm.rotation.set(0, 0, 0);
     this.playerModel.rightArm.rotation.set(0, 0, 0);
+    this.playerModel.leftElbow?.rotation.set(0, 0, 0);
+    this.playerModel.rightElbow?.rotation.set(0, 0, 0);
     this.playerModel.leftLeg.rotation.set(0, 0, 0);
     this.playerModel.rightLeg.rotation.set(0, 0, 0);
+    this.playerModel.leftKnee?.rotation.set(0, 0, 0);
+    this.playerModel.rightKnee?.rotation.set(0, 0, 0);
+    this.bumpingManAdapter.resetTransformsAndIdle();
     this.playerModel.root.visible = true;
     this.playerModel.root.position.copy(this.playerPos);
     this.playerModel.root.rotation.y = this.playerYaw;
@@ -1483,6 +1627,9 @@ export class GameEngine {
     this.playerLaneHalo.visible = true;
     this.crashFlashTimer = 0;
     this.bumpFlashTimer = 0;
+    this.bumpVisualTimer = 0;
+    this.bumpVisualSeq = 0;
+    this.bumpVisualSide = 1;
     this.samuraiSlashFlashTimer = 0;
     this.kanjiBannerTimer = 0;
     this.kanjiBannerPayload = null;
@@ -1506,8 +1653,13 @@ export class GameEngine {
     this.playerModel.rig.rotation.set(0, 0, 0);
     this.playerModel.leftArm.rotation.set(0, 0, 0);
     this.playerModel.rightArm.rotation.set(0, 0, 0);
+    this.playerModel.leftElbow?.rotation.set(0, 0, 0);
+    this.playerModel.rightElbow?.rotation.set(0, 0, 0);
     this.playerModel.leftLeg.rotation.set(0, 0, 0);
     this.playerModel.rightLeg.rotation.set(0, 0, 0);
+    this.playerModel.leftKnee?.rotation.set(0, 0, 0);
+    this.playerModel.rightKnee?.rotation.set(0, 0, 0);
+    this.bumpingManAdapter.resetTransformsAndIdle();
     this.playerModel.root.position.copy(this.playerPos);
     this.world.resetTrain();
     this.propDestruction.reset();
@@ -1636,6 +1788,9 @@ export class GameEngine {
     this.dashTimer = isGaijin ? 0.36 : 0.28;
     this.dashCooldown = isGaijin ? 0.44 : 0.42;
     this.dashHitSomething = false;
+    this.bumpVisualSide = this.bumpVisualSide === 1 ? -1 : 1;
+    this.bumpVisualTimer = Math.max(this.bumpVisualTimer, this.dashTimer);
+    this.bumpVisualSeq += 1;
     if (this.currentLevel.characterId === 'samurai') {
       this.slashAnimTimer = 0.28;
       soundEngine.playKatanaSlash(this.combo);
@@ -1647,6 +1802,10 @@ export class GameEngine {
       this.npcManager.spawnCrashDebris(this.playerPos, 'sparks');
     } else {
       soundEngine.playDashWhoosh();
+      if (this.isStage1Active()) {
+        this.stage1Vfx.emitPlayerDashBurst(this.playerPos, false);
+        this.stage1CamFovPunch = Math.max(this.stage1CamFovPunch, 1.85);
+      }
     }
     haptics.dash();
   }
@@ -1670,6 +1829,12 @@ export class GameEngine {
     this.impactLight.position.set(this.playerPos.x, 1.8, this.playerPos.z - 2);
 
     this.npcManager.triggerSumoShockwave(this.playerPos, 0x38bdf8);
+    if (this.isStage1Active()) {
+      this.stage1Vfx.emitPlayerDashBurst(this.playerPos, true);
+      this.stage1BloomBoost = Math.max(this.stage1BloomBoost, 0.2);
+      this.stage1ShaderPulse = 0.9;
+      this.stage1CamFovPunch = Math.max(this.stage1CamFovPunch, 4.0);
+    }
     soundEngine.playFeverBlast();
     if (this.currentLevel.characterId === 'samurai') {
       soundEngine.playSamuraiShingClash(this.combo, true);
@@ -1730,7 +1895,19 @@ export class GameEngine {
 
         _v3.copy(npc.pos);
         _v3.y = 1.4;
-        this.spawnStarburst(_v3);
+        if (this.isStage1Active()) {
+          this.stage1Vfx.emitCollisionImpact({
+            pos: _v3,
+            dirX: npc.knockVel.x || dx,
+            dirZ: npc.knockVel.z || -1,
+            strength: 'heavy',
+            combo: this.combo,
+            isDash: false,
+            isFever: true,
+          });
+        } else {
+          this.spawnStarburst(_v3);
+        }
 
         blastedCount += 1;
         this.bumps += 1;
@@ -1854,22 +2031,78 @@ export class GameEngine {
       this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
   }
 
+  private createResilientRenderer(preferAntialias: boolean): THREE.WebGLRenderer {
+    const attempts: THREE.WebGLRendererParameters[] = [
+      { antialias: preferAntialias, powerPreference: 'high-performance' },
+      { antialias: false, powerPreference: 'default' },
+      { antialias: false, powerPreference: 'low-power', failIfMajorPerformanceCaveat: false },
+    ];
+    let lastError: unknown = null;
+    for (const opts of attempts) {
+      try {
+        return new THREE.WebGLRenderer(opts);
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('Unable to initialize WebGL 3D graphics context.');
+  }
+
+  private safeCompileScene(): void {
+    if (this.isSoftwareGl || this.contextLost) return;
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } catch (err) {
+      console.warn('[GameEngine] Scene shader pre-compile fallback:', err);
+    }
+  }
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+  };
+
+  private handleContextRestored = (): void => {
+    this.contextLost = false;
+    this.safeCompileScene();
+  };
+
   private startLoop(): void {
     const afterDraw = (cb: () => void) => {
-      const gl = this.renderer.getContext() as WebGL2RenderingContext;
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (this.disposed) return;
-        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (state === gl.UNSIGNALED) {
-          this.frameId = window.setTimeout(poll, 5);
-        } else {
-          if (sync) gl.deleteSync(sync);
+      try {
+        const gl = this.renderer.getContext() as WebGL2RenderingContext | WebGLRenderingContext | null;
+        if (
+          !gl ||
+          gl.isContextLost?.() ||
+          !('fenceSync' in gl) ||
+          typeof gl.fenceSync !== 'function'
+        ) {
           this.frameId = window.setTimeout(cb, 80);
+          return;
         }
-      };
-      this.frameId = window.setTimeout(poll, 5);
+        const gl2 = gl as WebGL2RenderingContext;
+        const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl2.flush();
+        const poll = () => {
+          if (this.disposed) return;
+          if (gl2.isContextLost?.()) {
+            this.frameId = window.setTimeout(cb, 120);
+            return;
+          }
+          const state = sync ? gl2.getSyncParameter(sync, gl2.SYNC_STATUS) : gl2.ALREADY_SIGNALED;
+          if (state === gl2.UNSIGNALED) {
+            this.frameId = window.setTimeout(poll, 5);
+          } else {
+            if (sync) gl2.deleteSync(sync);
+            this.frameId = window.setTimeout(cb, 80);
+          }
+        };
+        this.frameId = window.setTimeout(poll, 5);
+      } catch {
+        this.frameId = window.setTimeout(cb, 80);
+      }
     };
 
     this.lastTickMs = performance.now();
@@ -1893,21 +2126,38 @@ export class GameEngine {
       const delta = Math.min(this.clock.getDelta(), 0.05);
       const elapsed = this.clock.elapsedTime;
 
-      this.step(delta, elapsed);
-      this.camera.getWorldDirection(_v1);
-      _v2.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
-      soundEngine.updateAudioListener(this.camera.position, _v1, _v2);
-      this.updateDrunkPostProcessing(delta, elapsed);
-      const useComposer = Boolean(
-        this.composer &&
-          (this.qualityConfig.enableBloom ||
-            Boolean(this.colorGradePass?.enabled) ||
-            Boolean(this.drunkPass?.enabled))
-      );
-      if (useComposer && this.composer) {
-        this.composer.render();
-      } else {
-        this.renderer.render(this.scene, this.camera);
+      try {
+        this.step(delta, elapsed);
+        this.camera.getWorldDirection(_v1);
+        _v2.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
+        soundEngine.updateAudioListener(this.camera.position, _v1, _v2);
+        this.updateDrunkPostProcessing(delta, elapsed);
+
+        if (!this.contextLost) {
+          const useComposer = Boolean(
+            this.composer &&
+              (this.qualityConfig.enableBloom ||
+                Boolean(this.colorGradePass?.enabled) ||
+                Boolean(this.drunkPass?.enabled))
+          );
+          if (useComposer && this.composer) {
+            try {
+              this.composer.render();
+            } catch (err) {
+              console.warn('[GameEngine] Post-processing disabled after render error:', err);
+              this.composer.dispose();
+              this.composer = null;
+              this.bloomPass = null;
+              this.colorGradePass = null;
+              this.drunkPass = null;
+              this.renderer.render(this.scene, this.camera);
+            }
+          } else {
+            this.renderer.render(this.scene, this.camera);
+          }
+        }
+      } catch (err) {
+        console.error('[GameEngine] Frame update error:', err);
       }
 
       if (this.isSoftwareGl) {
@@ -1936,6 +2186,16 @@ export class GameEngine {
 
     this.world.update(this.playerPos.z, elapsed, delta * worldTimeScale);
     this.propDestruction.update(delta * worldTimeScale);
+    this.stage1Vfx.update(delta * worldTimeScale);
+    if (this.isStage1Active()) {
+      this.stage1LivingCrowd.update(
+        delta * worldTimeScale,
+        elapsed,
+        this.playerPos,
+        this.world.getStage1TrainState?.() ?? null
+      );
+    }
+    this.updateStage1ShaderAccents(delta);
     this.atmosphereMotes.position.z = this.playerPos.z;
     this.atmosphereMotes.position.y =
       this.world.getGroundY(this.playerPos.z) + Math.sin(elapsed * 0.7) * 0.18;
@@ -1957,6 +2217,25 @@ export class GameEngine {
     }
 
     if (this.mode === 'menu') {
+      if (this.currentLevel.characterId === 'bumping_man') {
+        this.bumpingManAdapter.update({
+          mode: 'menu',
+          delta,
+          elapsed,
+          forwardSpeed: 0,
+          isGrounded: true,
+          playerVy: 0,
+          lateralVelocity: 0,
+          groundSlope: 0,
+          slideTimer: 0,
+          dashTimer: 0,
+          stumbleTimer: 0,
+          feverActive: false,
+          sprintActive: false,
+          finalePhase: 'none',
+          trackFallPhase: 'none',
+        });
+      }
       this.npcManager.update(
         delta,
         elapsed,
@@ -1982,6 +2261,25 @@ export class GameEngine {
     }
 
     if (this.mode === 'gameover') {
+      if (this.currentLevel.characterId === 'bumping_man') {
+        this.bumpingManAdapter.update({
+          mode: 'gameover',
+          delta,
+          elapsed,
+          forwardSpeed: 0,
+          isGrounded: true,
+          playerVy: 0,
+          lateralVelocity: 0,
+          groundSlope: 0,
+          slideTimer: 0,
+          dashTimer: 0,
+          stumbleTimer: 0,
+          feverActive: false,
+          sprintActive: false,
+          finalePhase: 'none',
+          trackFallPhase: 'none',
+        });
+      }
       this.shakeIntensity = THREE.MathUtils.damp(this.shakeIntensity, 0, 6, delta);
       return;
     }
@@ -2250,8 +2548,9 @@ export class GameEngine {
     const progressRatio = THREE.MathUtils.clamp(distMeters / this.currentLevel.totalMeters, 0, 1);
     const zone = this.world.getZoneAtDistance(distMeters);
 
-    const effectiveComboMultiplier =
-      getComboMultiplier(this.combo) + (this.feverTimer > 0 ? 1 : 0);
+    const effectiveComboMultiplier = this.comboSystem.getActiveMultiplier(
+      this.feverTimer > 0
+    );
 
     const npcState = this.npcManager.update(
       delta * worldTimeScale,
@@ -2273,6 +2572,13 @@ export class GameEngine {
       effectiveComboMultiplier,
       this.combo
     );
+    if (this.isStage1Active()) {
+      this.stage1Vfx.trackAirborneAndLandingNpcs(
+        this.npcManager.getAllNpcs(),
+        (z) => this.world.getGroundY(z),
+        delta * worldTimeScale
+      );
+    }
     this.chaserActive = npcState.chaserActive;
     soundEngine.setCrowdDensity(
       npcState.density.densityMultiplier,
@@ -2356,6 +2662,9 @@ export class GameEngine {
     if (isGaijin && this.gaijinRageTimer > 0) targetSpeed *= 1.32;
     if (this.sprintHeld || this.keySprintHeld) targetSpeed *= 1.15;
     if (this.escalatorBoostTimer > 0) targetSpeed *= 1.32;
+    if (this.bumpVisualTimer > 0) {
+      this.bumpVisualTimer = Math.max(0, this.bumpVisualTimer - delta);
+    }
     if (this.dashTimer > 0) {
       this.dashTimer = Math.max(0, this.dashTimer - delta);
       targetSpeed += 6.2;
@@ -2538,9 +2847,19 @@ export class GameEngine {
       }
 
       if (this.playerPos.y <= groundY) {
+        const wasAirborne = !this.isGrounded;
+        const impactVy = this.playerVy;
         this.playerPos.y = groundY;
         this.playerVy = 0;
         this.isGrounded = true;
+        if (wasAirborne && this.isStage1Active()) {
+          this.stage1Vfx.emitPlayerJumpLanding(this.playerPos, impactVy);
+          this.stage1CamLandingDip = Math.max(
+            -0.15,
+            this.stage1CamLandingDip -
+              THREE.MathUtils.clamp(Math.abs(impactVy) * 0.0085, 0.055, 0.14)
+          );
+        }
         if (this.queuedJumpTimer > 0) {
           this.triggerJump();
         } else if (this.queuedSlideTimer > 0) {
@@ -2563,112 +2882,168 @@ export class GameEngine {
       soundEngine.playFootstep(this.currentForwardSpeed > 11.5);
     }
 
-    const swing = this.isGrounded ? Math.sin(this.playerWalkPhase) * 0.72 : 0.35;
-    this.playerModel.leftLeg.rotation.x = swing;
-    this.playerModel.rightLeg.rotation.x = -swing;
+    const useGltfBumpingMan =
+      this.currentLevel.characterId === 'bumping_man' &&
+      this.bumpingManAdapter.isUsingGltf();
 
-    if (this.slideTimer > 0) {
-      // Baseball slide pose under low bars!
-      this.playerModel.rig.position.y = THREE.MathUtils.damp(
-        this.playerModel.rig.position.y,
-        -0.46,
-        18,
-        delta
-      );
-      this.playerModel.rig.rotation.x = THREE.MathUtils.damp(
-        this.playerModel.rig.rotation.x,
-        -0.95,
-        18,
-        delta
-      );
-      this.playerModel.rig.rotation.z = 0.15;
-    } else if (this.dashTimer > 0 || this.slashAnimTimer > 0) {
-      if (this.currentLevel.characterId === 'samurai') {
-        this.playerModel.rig.position.y = 0;
-        const slashProgress = 1 - Math.max(this.dashTimer, this.slashAnimTimer) / 0.28;
-        this.playerModel.rig.rotation.z = 0.22 * Math.sin(slashProgress * Math.PI);
-        this.playerModel.rig.rotation.x = 0.22;
-        this.playerModel.rightArm.rotation.x = THREE.MathUtils.lerp(-1.95, 0.72, slashProgress);
-        this.playerModel.rightArm.rotation.z = THREE.MathUtils.lerp(-0.95, 0.55, slashProgress);
-        this.playerModel.leftArm.rotation.x = 0.6;
-      } else if (this.currentLevel.characterId === 'american_gaijin') {
-        // Stage 5 Explosive Football Tackle Spear + Heisman Stiff-Arm + Cradled Ball!
-        const tackleP = 1 - Math.min(1, this.dashTimer / 0.36);
-        this.playerModel.rig.position.y = -0.24 * Math.sin(tackleP * Math.PI);
-        this.playerModel.rig.rotation.x = 0.64;
-        this.playerModel.rig.rotation.z = -0.26 * Math.sin(tackleP * Math.PI);
-        this.playerModel.rightArm.rotation.set(-1.42, 0.45, 0.38);
-        this.playerModel.leftArm.rotation.set(-1.68, 0.14, 0.34);
-        const tackleSwing = Math.sin(elapsed * 34) * 1.05;
-        this.playerModel.leftLeg.rotation.x = tackleSwing;
-        this.playerModel.rightLeg.rotation.x = -tackleSwing;
-      } else {
-        this.playerModel.rig.position.y = 0;
-        this.playerModel.rig.rotation.z = 0.28;
-        this.playerModel.rig.rotation.x = 0.24;
-        this.playerModel.rightArm.rotation.x = -0.85;
-        this.playerModel.rightArm.rotation.z = -0.5;
-        this.playerModel.leftArm.rotation.x = 0.65;
-      }
-    } else if (!this.isGrounded) {
-      this.playerModel.rig.position.y = 0;
-      this.playerModel.rig.rotation.x = 0.12;
-      this.playerModel.rig.rotation.z = 0;
-      this.playerModel.leftArm.rotation.x = -0.9;
-      this.playerModel.rightArm.rotation.x = isGaijin ? -0.55 : -0.9;
-      this.playerModel.rightArm.rotation.z = isGaijin ? 0.16 : 0;
-    } else if (this.stumbleTimer > 0) {
-      this.playerModel.rig.position.y = 0;
-      this.playerModel.rig.rotation.x = -0.22 * Math.sin(elapsed * 28);
-      this.playerModel.rig.rotation.z = 0.2 * Math.cos(elapsed * 22);
+    if (useGltfBumpingMan) {
+      this.bumpingManAdapter.update({
+        mode: 'playing',
+        delta,
+        elapsed,
+        forwardSpeed: this.currentForwardSpeed,
+        isGrounded: this.isGrounded,
+        playerVy: this.playerVy,
+        lateralVelocity: vx,
+        groundSlope,
+        slideTimer: this.slideTimer,
+        dashTimer: this.dashTimer,
+        stumbleTimer: this.stumbleTimer,
+        feverActive: this.feverTimer > 0,
+        sprintActive:
+          this.sprintHeld || this.keySprintHeld || this.escalatorBoostTimer > 0,
+        bumpVisualTimer: this.bumpVisualTimer,
+        bumpVisualSeq: this.bumpVisualSeq,
+        bumpVisualSide: this.bumpVisualSide,
+        trackFallPhase: this.trackFallPhase,
+        trackFallSide: this.trackFallSide,
+        finalePhase: 'none',
+      });
     } else {
-      this.playerModel.rig.position.y = THREE.MathUtils.damp(
-        this.playerModel.rig.position.y,
-        0,
-        14,
-        delta
-      );
-      const drunkBodyWobble = isDrunk ? Math.sin(this.drunkSwayPhase * 1.35) * 0.16 : 0;
-      this.playerModel.rig.rotation.z = THREE.MathUtils.damp(
-        this.playerModel.rig.rotation.z,
-        -vx * 0.028 + drunkBodyWobble,
-        14,
-        delta
-      );
-      const slopeLean = groundSlope * 0.55;
-      this.playerModel.rig.rotation.x = THREE.MathUtils.damp(
-        this.playerModel.rig.rotation.x,
-        (isDrunk ? 0.16 + Math.cos(this.drunkSwayPhase * 1.1) * 0.08 : isGaijin ? 0.18 : 0.12) + slopeLean,
-        12,
-        delta
-      );
-      this.playerModel.leftArm.rotation.x = isDrunk ? -0.42 + swing * 0.4 : -swing * 0.9;
-      if (
-        this.currentLevel.characterId === 'school_kid' &&
-        this.stage2ClothesState.phone
-      ) {
-        this.playerModel.rightArm.rotation.set(-1.18, 0.25, -0.22);
-      } else {
-        this.playerModel.rightArm.rotation.x = isGaijin ? -0.45 + swing * 0.35 : swing * 0.9;
-        this.playerModel.rightArm.rotation.y = 0;
-        this.playerModel.rightArm.rotation.z = isDrunk ? 0.18 : isGaijin ? 0.16 : 0;
-      }
-      this.playerModel.leftArm.rotation.z = 0;
-    }
+      const phaseSin = this.isGrounded ? Math.sin(this.playerWalkPhase) : 0.48;
+      const swing = this.isGrounded ? phaseSin * 0.72 : 0.35;
+      this.playerModel.leftLeg.rotation.x = swing;
+      this.playerModel.rightLeg.rotation.x = -swing;
 
-    if (this.currentLevel.characterId === 'school_kid') {
-      const lookingAtPhone =
-        this.stage2ClothesState.phone &&
-        this.isGrounded &&
-        this.slideTimer <= 0 &&
-        this.dashTimer <= 0 &&
-        this.stumbleTimer <= 0;
-      this.playerModel.head.rotation.x = THREE.MathUtils.damp(
-        this.playerModel.head.rotation.x,
-        lookingAtPhone ? 0.24 : 0,
-        14,
-        delta
-      );
+      let leftKneeX = this.isGrounded ? 0.16 + Math.max(0, -phaseSin) * 0.78 : 0.52;
+      let rightKneeX = this.isGrounded ? 0.16 + Math.max(0, phaseSin) * 0.78 : 0.34;
+      let leftElbowX = -0.58 - Math.max(0, phaseSin) * 0.42;
+      let rightElbowX = -0.58 - Math.max(0, -phaseSin) * 0.42;
+
+      if (this.slideTimer > 0) {
+        // Baseball slide pose under low bars!
+        this.playerModel.rig.position.y = THREE.MathUtils.damp(
+          this.playerModel.rig.position.y,
+          -0.46,
+          18,
+          delta
+        );
+        this.playerModel.rig.rotation.x = THREE.MathUtils.damp(
+          this.playerModel.rig.rotation.x,
+          -0.95,
+          18,
+          delta
+        );
+        this.playerModel.rig.rotation.z = 0.15;
+        leftKneeX = 0.25;
+        rightKneeX = 0.78;
+        leftElbowX = -0.65;
+        rightElbowX = -0.65;
+      } else if (this.dashTimer > 0 || this.slashAnimTimer > 0) {
+        if (this.currentLevel.characterId === 'samurai') {
+          this.playerModel.rig.position.y = 0;
+          const slashProgress = 1 - Math.max(this.dashTimer, this.slashAnimTimer) / 0.28;
+          this.playerModel.rig.rotation.z = 0.22 * Math.sin(slashProgress * Math.PI);
+          this.playerModel.rig.rotation.x = 0.22;
+          this.playerModel.rightArm.rotation.x = THREE.MathUtils.lerp(-1.95, 0.72, slashProgress);
+          this.playerModel.rightArm.rotation.z = THREE.MathUtils.lerp(-0.95, 0.55, slashProgress);
+          this.playerModel.leftArm.rotation.x = 0.6;
+        } else if (this.currentLevel.characterId === 'american_gaijin') {
+          // Stage 5 Explosive Football Tackle Spear + Heisman Stiff-Arm + Cradled Ball!
+          const tackleP = 1 - Math.min(1, this.dashTimer / 0.36);
+          this.playerModel.rig.position.y = -0.24 * Math.sin(tackleP * Math.PI);
+          this.playerModel.rig.rotation.x = 0.64;
+          this.playerModel.rig.rotation.z = -0.26 * Math.sin(tackleP * Math.PI);
+          this.playerModel.rightArm.rotation.set(-1.42, 0.45, 0.38);
+          this.playerModel.leftArm.rotation.set(-1.68, 0.14, 0.34);
+          const tackleSwing = Math.sin(elapsed * 34) * 1.05;
+          this.playerModel.leftLeg.rotation.x = tackleSwing;
+          this.playerModel.rightLeg.rotation.x = -tackleSwing;
+        } else {
+          this.playerModel.rig.position.y = 0;
+          this.playerModel.rig.rotation.z = 0.28;
+          this.playerModel.rig.rotation.x = 0.24;
+          this.playerModel.rightArm.rotation.x = -0.85;
+          this.playerModel.rightArm.rotation.z = -0.5;
+          this.playerModel.leftArm.rotation.x = 0.65;
+          leftKneeX = 0.45;
+          rightKneeX = 0.45;
+          leftElbowX = -0.75;
+          rightElbowX = -0.55;
+        }
+      } else if (!this.isGrounded) {
+        this.playerModel.rig.position.y = 0;
+        this.playerModel.rig.rotation.x = 0.12;
+        this.playerModel.rig.rotation.z = 0;
+        this.playerModel.leftArm.rotation.x = -0.9;
+        this.playerModel.rightArm.rotation.x = isGaijin ? -0.55 : -0.9;
+        this.playerModel.rightArm.rotation.z = isGaijin ? 0.16 : 0;
+        leftKneeX = 0.62;
+        rightKneeX = 0.32;
+        leftElbowX = -0.55;
+        rightElbowX = -0.55;
+      } else if (this.stumbleTimer > 0) {
+        this.playerModel.rig.position.y = 0;
+        this.playerModel.rig.rotation.x = -0.22 * Math.sin(elapsed * 28);
+        this.playerModel.rig.rotation.z = 0.2 * Math.cos(elapsed * 22);
+        leftKneeX = 0.3;
+        rightKneeX = 0.3;
+        leftElbowX = -0.45;
+        rightElbowX = -0.45;
+      } else {
+        this.playerModel.rig.position.y = THREE.MathUtils.damp(
+          this.playerModel.rig.position.y,
+          0,
+          14,
+          delta
+        );
+        const drunkBodyWobble = isDrunk ? Math.sin(this.drunkSwayPhase * 1.35) * 0.16 : 0;
+        this.playerModel.rig.rotation.z = THREE.MathUtils.damp(
+          this.playerModel.rig.rotation.z,
+          -vx * 0.028 + drunkBodyWobble,
+          14,
+          delta
+        );
+        const slopeLean = groundSlope * 0.55;
+        this.playerModel.rig.rotation.x = THREE.MathUtils.damp(
+          this.playerModel.rig.rotation.x,
+          (isDrunk ? 0.16 + Math.cos(this.drunkSwayPhase * 1.1) * 0.08 : isGaijin ? 0.18 : 0.12) + slopeLean,
+          12,
+          delta
+        );
+        this.playerModel.leftArm.rotation.x = isDrunk ? -0.42 + swing * 0.4 : -swing * 0.9;
+        if (
+          this.currentLevel.characterId === 'school_kid' &&
+          this.stage2ClothesState.phone
+        ) {
+          this.playerModel.rightArm.rotation.set(-1.18, 0.25, -0.22);
+        } else {
+          this.playerModel.rightArm.rotation.x = isGaijin ? -0.45 + swing * 0.35 : swing * 0.9;
+          this.playerModel.rightArm.rotation.y = 0;
+          this.playerModel.rightArm.rotation.z = isDrunk ? 0.18 : isGaijin ? 0.16 : 0;
+        }
+        this.playerModel.leftArm.rotation.z = 0;
+      }
+
+      if (this.playerModel.leftKnee) this.playerModel.leftKnee.rotation.x = leftKneeX;
+      if (this.playerModel.rightKnee) this.playerModel.rightKnee.rotation.x = rightKneeX;
+      if (this.playerModel.leftElbow) this.playerModel.leftElbow.rotation.x = leftElbowX;
+      if (this.playerModel.rightElbow) this.playerModel.rightElbow.rotation.x = rightElbowX;
+
+      if (this.currentLevel.characterId === 'school_kid') {
+        const lookingAtPhone =
+          this.stage2ClothesState.phone &&
+          this.isGrounded &&
+          this.slideTimer <= 0 &&
+          this.dashTimer <= 0 &&
+          this.stumbleTimer <= 0;
+        this.playerModel.head.rotation.x = THREE.MathUtils.damp(
+          this.playerModel.head.rotation.x,
+          lookingAtPhone ? 0.24 : 0,
+          14,
+          delta
+        );
+      }
     }
 
     if (isDrunk) {
@@ -2749,8 +3124,13 @@ export class GameEngine {
       this.playerLaneHalo.scale.setScalar(isStage1 ? 1.08 : 1.0);
     }
 
+    const isSprinting =
+      this.sprintHeld ||
+      this.keySprintHeld ||
+      this.escalatorBoostTimer > 0;
     const showWind =
-      this.currentForwardSpeed > 12.0 ||
+      this.currentForwardSpeed > (isStage1 ? 11.1 : 12.0) ||
+      (isStage1 && isSprinting) ||
       this.dashTimer > 0 ||
       this.feverTimer > 0 ||
       this.gaijinRageTimer > 0 ||
@@ -2760,9 +3140,30 @@ export class GameEngine {
         ? 0x4ade80
         : this.feverTimer > 0 || this.gaijinRageTimer > 0
           ? 0xfde047
-          : 0xe0f2fe
+          : isStage1 && this.combo >= 5
+            ? 0xfde047
+            : 0xe0f2fe
     );
-    this.speedLineMat.opacity = this.feverTimer > 0 || this.gaijinRageTimer > 0 ? 0.62 : 0.36;
+    this.speedLineMat.opacity =
+      this.feverTimer > 0 || this.gaijinRageTimer > 0
+        ? 0.62
+        : isStage1 && (this.dashTimer > 0 || isSprinting)
+          ? 0.48
+          : 0.36;
+    if (isStage1) {
+      this.stage1Vfx.updateSprintAndSlideEffects({
+        pos: this.playerPos,
+        groundY,
+        forwardSpeed: this.currentForwardSpeed,
+        isSprinting,
+        isDash: this.dashTimer > 0,
+        isFever: this.feverTimer > 0,
+        isGrounded: this.isGrounded,
+        isSliding: this.slideTimer > 0,
+        combo: this.combo,
+        delta,
+      });
+    }
     for (let i = 0; i < this.speedLines.length; i++) {
       const line = this.speedLines[i];
       if (!showWind || i >= this.qualityConfig.maxSpeedLines) {
@@ -2961,8 +3362,19 @@ export class GameEngine {
     const dangerRadius = 0.80;
     const obstacleCartRadius = 0.92;
 
+    const isStage1 = this.currentLevel.id === 'tokyo-station';
     for (const npc of this.npcManager.getAllNpcs()) {
-      if (!npc.active || npc.aiState === 'knocked' || npc.state === 'knocked') continue;
+      if (
+        !npc.active ||
+        npc.aiState === 'knocked' ||
+        npc.aiState === 'getting_up' ||
+        npc.aiState === 'comedian_gag' ||
+        npc.state === 'knocked' ||
+        npc.recoveryImmunityTimer > 0 ||
+        (isStage1 && npc.hasScoredPlayerBump)
+      ) {
+        continue;
+      }
 
       const effCat = this.npcManager.getEffectiveCategory(npc);
       let dx = npc.pos.x - this.playerPos.x;
@@ -3149,6 +3561,7 @@ export class GameEngine {
       this.detachSamuraiArmorPiece(`BONKED ${obs.label.toUpperCase()}!`)
     ) {
       this.dashTimer = 0;
+      this.bumpVisualTimer = 0;
       this.stumbleTimer = 0.24;
       this.invulnTimer = 0.85;
       this.shakeTrauma = Math.min(1.2, this.shakeTrauma + 0.64);
@@ -3160,6 +3573,7 @@ export class GameEngine {
     }
 
     this.dashTimer = 0;
+    this.bumpVisualTimer = 0;
     this.stumbleTimer = 0.55;
     this.invulnTimer = 0.85;
     this.shakeTrauma = Math.min(1.2, this.shakeTrauma + 0.78);
@@ -3254,6 +3668,21 @@ export class GameEngine {
     this.playerPos.z += 2.2;
     this.npcManager.spawnBoxScatter(npc.pos);
     this.npcManager.spawnCrashDebris(npc.pos, 'sparks');
+    if (this.isStage1Active()) {
+      _v3.copy(npc.pos);
+      this.stage1Vfx.emitCollisionImpact({
+        pos: _v3,
+        dirX: 0,
+        dirZ: 1,
+        strength: 'foul',
+        combo: 0,
+        isDash: false,
+        isFever: false,
+      });
+      this.stage1ShaderPulse = Math.max(this.stage1ShaderPulse, 0.7);
+      this.stage1CamImpulseZ = Math.min(0.18, this.stage1CamImpulseZ + 0.14);
+      this.stage1LivingCrowd.notifyChaosEvent(_v3, 1.3);
+    }
     npc.aiState = 'knocked';
     npc.state = 'knocked';
     npc.stateTimer = 1.05;
@@ -3326,6 +3755,21 @@ export class GameEngine {
     }
     this.impactLight.color.setHex(isChikan ? 0xf472b6 : 0xdc2626);
     this.impactLight.intensity = 8.0;
+    if (this.isStage1Active()) {
+      _v3.copy(npc.pos);
+      this.stage1Vfx.emitCollisionImpact({
+        pos: _v3,
+        dirX: npc.pos.x - this.playerPos.x >= 0 ? 1 : -1,
+        dirZ: -0.5,
+        strength: 'foul',
+        combo: 0,
+        isDash: false,
+        isFever: false,
+      });
+      this.stage1ShaderPulse = Math.max(this.stage1ShaderPulse, 0.72);
+      this.stage1CamImpulseZ = Math.min(0.18, this.stage1CamImpulseZ + 0.14);
+      this.stage1LivingCrowd.notifyChaosEvent(_v3, 1.3);
+    }
 
     npc.aiState = 'knocked';
     npc.state = 'knocked';
@@ -3400,6 +3844,7 @@ export class GameEngine {
       this.dashTimer > 0.08 && this.dashTimer < 0.25 && !this.dashHitSomething;
     this.dashHitSomething = true;
 
+    const isStage1 = this.currentLevel.id === 'tokyo-station';
     const hitToken = this.npcManager.allocHitToken();
     const physicsRes = npc.physicsController.applyPlayerImpact(
       npc,
@@ -3410,7 +3855,8 @@ export class GameEngine {
       isFever || isGaijin,
       isSamurai,
       hitToken,
-      this.npcManager.getAllNpcs()
+      this.npcManager.getAllNpcs(),
+      isStage1
     );
 
     if (isSamurai) {
@@ -3425,8 +3871,19 @@ export class GameEngine {
       shieldActive: this.shieldActive,
       noAbilities: Boolean(this.activeDailyChallenge?.noAbilities),
       dailyScoreBonusPct: this.activeDailyChallenge?.scoreBonusPct ?? 0,
+      isStage1,
     });
     if (!scoreRes.scored) return;
+
+    // Visual-only directional shoulder-bump trigger (Upper-body layer in Stage 1 GLB adapter)
+    this.bumpVisualSide =
+      Math.abs(dx) < 0.08
+        ? (this.bumpVisualSide === 1 ? -1 : 1)
+        : dx > 0
+          ? 1
+          : -1;
+    this.bumpVisualTimer = npc.archetype === 'sumo' ? 0.42 : 0.36;
+    this.bumpVisualSeq += 1;
 
     if (physicsRes.heavyResisted && !isGaijin) {
       this.currentForwardSpeed = Math.max(
@@ -3518,10 +3975,61 @@ export class GameEngine {
     // Comic Starburst + Archetype-Specific Realistic Debris Scatter!
     _v3.copy(this.playerPos).lerp(npc.pos, 0.55);
     _v3.y = npc.pos.y + 1.35;
-    this.spawnStarburst(_v3);
+    if (isStage1) {
+      const strength: Stage1ImpactStrength =
+        npc.archetype === 'sumo'
+          ? 'sumo'
+          : npc.archetype === 'comedian'
+            ? 'comedian'
+            : isDashing || isFever || physicsRes.heavyResisted
+              ? 'heavy'
+              : isPerfect || this.combo >= 4 || this.currentForwardSpeed > 11.4
+                ? 'medium'
+                : 'light';
+      this.stage1Vfx.emitCollisionImpact({
+        pos: _v3,
+        dirX: npc.knockVel.x || dx,
+        dirZ: npc.knockVel.z || -1,
+        strength,
+        combo: this.combo,
+        isDash: isDashing,
+        isFever,
+        isPerfect,
+        comedianGag: npc.comedianGag,
+      });
+      this.stage1LivingCrowd.notifyChaosEvent(
+        _v3,
+        strength === 'sumo' || strength === 'heavy' ? 1.4 : 0.9
+      );
+      if (strength === 'sumo' || strength === 'heavy' || strength === 'comedian') {
+        this.stage1CamFovPunch = Math.min(4.4, this.stage1CamFovPunch + 2.4);
+        this.stage1CamImpulseX = THREE.MathUtils.clamp(-Math.sign(dx || 0.01) * 0.09, -0.14, 0.14);
+        this.stage1CamImpulseZ = Math.min(0.16, this.stage1CamImpulseZ + 0.12);
+        this.stage1BloomBoost = Math.max(this.stage1BloomBoost, strength === 'sumo' ? 0.18 : 0.12);
+        this.stage1ShaderPulse = Math.max(this.stage1ShaderPulse, 0.52);
+      } else if (strength === 'medium') {
+        this.stage1CamFovPunch = Math.min(3.4, this.stage1CamFovPunch + 1.15);
+        this.stage1CamImpulseZ = Math.min(0.12, this.stage1CamImpulseZ + 0.06);
+        this.stage1BloomBoost = Math.max(this.stage1BloomBoost, 0.06);
+        this.stage1ShaderPulse = Math.max(this.stage1ShaderPulse, 0.25);
+      } else {
+        this.stage1CamFovPunch = Math.min(2.2, this.stage1CamFovPunch + 0.45);
+        this.stage1CamImpulseZ = Math.min(0.08, this.stage1CamImpulseZ + 0.03);
+      }
+    } else {
+      this.spawnStarburst(_v3);
+    }
 
-    if (npc.archetype === 'salaryman' || npc.archetype === 'sleeping_salaryman') {
+    if (npc.archetype === 'salaryman' || npc.archetype === 'sleeping_salaryman' || npc.archetype === 'angry_commuter') {
       this.npcManager.spawnCrashDebris(npc.pos, 'briefcase');
+    } else if (isStage1 && npc.archetype === 'comedian') {
+      if (npc.comedianGag === 'briefcase_explosion') {
+        this.npcManager.spawnCrashDebris(npc.pos, 'briefcase');
+        this.npcManager.spawnCrashDebris(npc.pos, 'briefcase');
+      } else {
+        this.npcManager.spawnCrashDebris(npc.pos, 'briefcase');
+      }
+      this.npcManager.spawnCrashDebris(npc.pos, 'sparks');
     } else if (npc.archetype === 'headphone_guy') {
       this.npcManager.spawnCrashDebris(npc.pos, 'phone');
     } else if (npc.archetype === 'tourist' || isChikan) {
@@ -3543,6 +4051,16 @@ export class GameEngine {
       if (isSamurai) soundEngine.playSamuraiShingClash(this.combo, true);
       voiceOverEngine.playMilestone('chikan_bust');
       haptics.sumoSmash();
+    } else if (isStage1 && npc.archetype === 'comedian') {
+      if (npc.comedianGag === 'combo_jackpot') {
+        this.comboSystem.activateComedianMultiplier(6.0);
+        this.combo += 1;
+        this.comboTimer = 5.0;
+        if (this.combo > this.maxCombo) this.maxCombo = this.combo;
+      }
+      soundEngine.playComboMilestone();
+      soundEngine.playCartoonBump(this.combo, true);
+      haptics.bump(true, this.combo, 1.5);
     } else if (npc.archetype === 'ramen_customer') {
       if (npc.model.ramenBowl) npc.model.ramenBowl.visible = false;
       this.npcManager.spawnRamenExplosion(npc.pos);
@@ -3557,6 +4075,25 @@ export class GameEngine {
       soundEngine.playKawaiiBump(this.combo);
     } else {
       soundEngine.playCartoonBump(this.combo, isPerfect || isGaijin);
+    }
+
+    const displayCombo = this.combo;
+    const displayMultiplier =
+      isStage1 && npc.archetype === 'comedian' && npc.comedianGag === 'combo_jackpot'
+        ? this.comboSystem.getActiveMultiplier(isFever)
+        : multiplier;
+
+    if (
+      isStage1 &&
+      (displayCombo === 2 ||
+        displayCombo === 3 ||
+        displayCombo === 5 ||
+        displayCombo === 8 ||
+        displayCombo === 10 ||
+        (displayCombo > 10 && displayCombo % 5 === 0))
+    ) {
+      this.comboBanner = `${getStage1ComboTierLabel(displayCombo)} (${displayCombo} HIT)`;
+      this.comboBannerTimer = 1.45;
     }
 
     // Japanese Voice-Over Clips for High-Combo Milestones + Situational NPC Voice Reactions
@@ -3649,6 +4186,14 @@ export class GameEngine {
           : samuraiChopLines[Math.floor(Math.random() * samuraiChopLines.length)];
 
     const label = lostGearPiece ? `${lostGearPiece.toUpperCase()} OFF! +${totalPts}` : `+${totalPts}!`;
+    const comedianSubMap: Record<string, string> = {
+      helicopter_spin: `HELICOPTER SPIN! x${displayMultiplier}`,
+      briefcase_explosion: `PAPER EXPLOSION! x${displayMultiplier}`,
+      exaggerated_stumble: `SLAPSTICK STUMBLE! x${displayMultiplier}`,
+      dramatic_knees: `DRAMATIC FINALE! x${displayMultiplier}`,
+      combo_jackpot: `JACKPOT +1x MULTI! x${displayMultiplier}`,
+      backflip_recovery: `ACROBAT FLIP! x${displayMultiplier}`,
+    };
     const sub = lostGearPiece
       ? remainingGearCount === 0
         ? 'BARE & UNSTOPPABLE!!'
@@ -3657,21 +4202,25 @@ export class GameEngine {
         ? isGaijin
           ? `CHIKAN TACKLED! x${multiplier}`
           : `+1 EXTRA LIFE! · x${multiplier}`
-        : isSamurai
-          ? samuraiSub
-          : npc.archetype === 'sumo'
-            ? physicsRes.heavyResisted && !isGaijin
-              ? `HEAVY SUMO! DASH TO BREAK!`
-              : `SUMO SMASH! x${multiplier}`
-            : physicsRes.heavyResisted && !isGaijin
-              ? `HEAVY SUITCASE! x${multiplier}`
-              : isKawaii && npc.archetype === 'station_staff'
-                ? `KAWAII STAFF BOOP! x${multiplier}`
-                : isPerfect
-                  ? `PERFECT! x${multiplier}`
-                  : multiplier > 1
-                    ? `${profile.label} · x${multiplier}`
-                    : profile.label;
+        : isStage1 && npc.archetype === 'comedian'
+          ? comedianSubMap[npc.comedianGag] || `COMEDY BONUS! x${displayMultiplier}`
+          : isSamurai
+            ? samuraiSub
+            : npc.archetype === 'sumo'
+              ? physicsRes.heavyResisted && !isGaijin
+                ? `HEAVY SUMO! DASH TO BREAK!`
+                : `SUMO SMASH! x${multiplier}`
+              : physicsRes.heavyResisted && !isGaijin
+                ? `HEAVY SUITCASE! x${multiplier}`
+                : isKawaii && npc.archetype === 'station_staff'
+                  ? `KAWAII STAFF BOOP! x${multiplier}`
+                  : isPerfect
+                    ? `PERFECT! x${multiplier}`
+                    : scoreRes.varietyBonus
+                      ? `${profile.label} · VARIETY x${multiplier}`
+                      : multiplier > 1
+                        ? `${profile.label} · x${multiplier}`
+                        : profile.label;
     this.emitWorldPopup(
       _v3,
       label,
@@ -3680,9 +4229,17 @@ export class GameEngine {
         ? 'warning'
         : npc.archetype === 'sumo'
           ? 'sumo'
-          : isChikan || isPerfect || isSamurai
+          : isChikan || isPerfect || isSamurai || npc.archetype === 'comedian'
             ? 'perfect'
-            : 'score'
+            : 'score',
+      isStage1 ? this.combo : undefined,
+      isStage1
+        ? npc.archetype === 'sumo' || this.combo >= 8
+          ? 'large'
+          : this.combo >= 3 || isPerfect || npc.archetype === 'comedian'
+            ? 'medium'
+            : 'normal'
+        : undefined
     );
   }
 
@@ -4094,8 +4651,16 @@ export class GameEngine {
   }
 
   private handleNpcPairCollision = (event: PairCollisionEvent): void => {
-    const { source, victim, chainDepth, chainImpactIndex, cameraShakeIntensity } = event;
+    const {
+      source,
+      victim,
+      chainDepth,
+      chainImpactIndex,
+      cameraShakeIntensity,
+      reactionKind,
+    } = event;
     const isSamurai = this.currentLevel.characterId === 'samurai';
+    const isStage1 = this.currentLevel.id === 'tokyo-station';
     const chainRes = this.comboSystem.registerChainReaction(
       victim,
       chainDepth,
@@ -4104,6 +4669,8 @@ export class GameEngine {
         isSamurai,
         feverActive: this.feverTimer > 0,
         dailyScoreBonusPct: this.activeDailyChallenge?.scoreBonusPct ?? 0,
+        isStage1,
+        reactionKind,
       }
     );
     if (!chainRes.scored) return;
@@ -4117,10 +4684,26 @@ export class GameEngine {
       );
     }
 
-    if (victim.archetype === 'ramen_customer') {
+    if (reactionKind === 'heavy_ricochet') {
+      this.npcManager.spawnCrashDebris(victim.pos, 'sparks');
+      const wallLine = pickRandomDialogue(
+        victim.archetype,
+        'bump',
+        this.currentLevel.characterId
+      );
+      victim.speechLine = wallLine;
+      victim.speechTimer = 1.6;
+      victim.speechStyle = 'speech';
+      victim.speechIsBump = true;
+    } else if (victim.archetype === 'ramen_customer') {
       if (victim.model.ramenBowl) victim.model.ramenBowl.visible = false;
       this.npcManager.spawnRamenExplosion(victim.pos);
-    } else if (victim.archetype === 'salaryman' || victim.archetype === 'sleeping_salaryman') {
+    } else if (
+      victim.archetype === 'salaryman' ||
+      victim.archetype === 'sleeping_salaryman' ||
+      victim.archetype === 'angry_commuter' ||
+      victim.archetype === 'comedian'
+    ) {
       this.npcManager.spawnCrashDebris(victim.pos, 'briefcase');
     } else if (victim.archetype === 'tourist') {
       this.npcManager.spawnCrashDebris(victim.pos, 'suitcase');
@@ -4130,7 +4713,34 @@ export class GameEngine {
 
     _v3.copy(victim.pos);
     _v3.y = victim.pos.y + 1.45;
-    this.spawnStarburst(_v3);
+    if (isStage1) {
+      this.stage1Vfx.emitChainReaction({
+        sourcePos: source.pos,
+        victimPos: victim.pos,
+        chainDepth,
+        chainImpactIndex,
+        reactionKind,
+        combo: chainRes.newCombo,
+      });
+      this.stage1LivingCrowd.notifyChaosEvent(
+        victim.pos,
+        Math.min(1.5, 0.8 + chainDepth * 0.25)
+      );
+      this.stage1BloomBoost = Math.max(
+        this.stage1BloomBoost,
+        0.05 + Math.min(0.14, chainDepth * 0.045)
+      );
+      this.stage1ShaderPulse = Math.max(
+        this.stage1ShaderPulse,
+        0.24 + Math.min(0.45, chainDepth * 0.15)
+      );
+      this.stage1CamFovPunch = Math.min(
+        4.2,
+        this.stage1CamFovPunch + 0.65 * chainDepth
+      );
+    } else {
+      this.spawnStarburst(_v3);
+    }
     if (isSamurai) {
       soundEngine.playSamuraiShingClash(chainRes.newCombo, true);
       this.samuraiSlashFlashTimer = Math.max(this.samuraiSlashFlashTimer, 0.22);
@@ -4138,16 +4748,42 @@ export class GameEngine {
       this.impactLight.color.setHex(0xe0f2fe);
       this.impactLight.intensity = Math.max(this.impactLight.intensity, 7.5);
       this.pushHudSnapshot();
+    } else if (reactionKind === 'heavy_ricochet' && victim.archetype === 'sumo') {
+      soundEngine.playSumoSmash();
     } else {
       soundEngine.playCartoonBump(chainRes.newCombo, true);
     }
+
+    if (
+      isStage1 &&
+      (chainRes.newCombo === 2 ||
+        chainRes.newCombo === 3 ||
+        chainRes.newCombo === 5 ||
+        chainRes.newCombo === 8 ||
+        chainRes.newCombo === 10 ||
+        (chainRes.newCombo > 10 && chainRes.newCombo % 5 === 0))
+    ) {
+      this.comboBanner = `${chainRes.tierLabel} (${chainRes.newCombo} HIT)`;
+      this.comboBannerTimer = 1.45;
+    }
+
     haptics.chainReaction(chainImpactIndex);
     this.shakeTrauma = Math.min(1.2, this.shakeTrauma + cameraShakeIntensity);
+    const popupSub =
+      reactionKind === 'heavy_ricochet'
+        ? 'HEAVY WALL RICOCHET!'
+        : reactionKind === 'stumbled'
+          ? `STUMBLE CHAIN x${chainImpactIndex}!`
+          : chainImpactIndex >= 3
+            ? 'STRIKE x3!'
+            : `BOWL x${chainImpactIndex}!`;
     this.emitWorldPopup(
       _v3,
       `+${chainRes.pointsAwarded}!`,
-      chainImpactIndex >= 3 ? 'STRIKE x3!' : `BOWL x${chainImpactIndex}!`,
-      'combo'
+      popupSub,
+      reactionKind === 'heavy_ricochet' ? 'sumo' : 'combo',
+      isStage1 ? chainRes.newCombo : undefined,
+      isStage1 ? 'chain' : undefined
     );
   };
 
@@ -4160,12 +4796,22 @@ export class GameEngine {
     // Knock back (or chop in half as Samurai!) all nearby target/bonus NPCs within 7.5m!
     let chainBonus = 0;
     const isSamurai = this.currentLevel.characterId === 'samurai';
+    const isStage1 = this.currentLevel.id === 'tokyo-station';
     if (isSamurai) {
       this.samuraiSlashFlashTimer = Math.max(this.samuraiSlashFlashTimer, 0.3);
       this.pushHudSnapshot();
     }
     for (const other of this.npcManager.getAllNpcs()) {
-      if (!other.active || other.aiState === 'knocked') continue;
+      if (
+        !other.active ||
+        other.aiState === 'knocked' ||
+        other.aiState === 'getting_up' ||
+        other.aiState === 'comedian_gag' ||
+        other.recoveryImmunityTimer > 0 ||
+        (isStage1 && (other.hasScoredPlayerBump || other.hasScoredChain))
+      ) {
+        continue;
+      }
       const otherCat = this.npcManager.getEffectiveCategory(other);
       if (otherCat !== 'target' && otherCat !== 'bonus') continue;
       const d = Math.hypot(other.pos.x - origin.x, other.pos.z - origin.z);
@@ -4175,12 +4821,16 @@ export class GameEngine {
         const olen = Math.max(0.1, Math.hypot(odx, odz));
         other.hitToken = this.npcManager.allocHitToken();
         other.chainRootToken = other.hitToken;
+        if (isStage1) {
+          other.hasScoredChain = true;
+        }
         if (isSamurai) {
           this.chops += 1;
           this.npcManager.sliceNpc(other, odx, -1);
         } else {
           other.aiState = 'knocked';
           other.state = 'knocked';
+          other.stateDuration = 1.15;
           other.stateTimer = 1.15;
           other.chainDepth = 1;
           other.canChainCollide = other.stats.canChainCollide;
@@ -4250,6 +4900,7 @@ export class GameEngine {
     this.vomitTimer = 0;
     this.slideTimer = 0;
     this.dashTimer = 0;
+    this.bumpVisualTimer = 0;
     this.stumbleTimer = 0;
     this.resetFumbleState();
     this.gaijinWeedTimer = 0;
@@ -4327,6 +4978,10 @@ export class GameEngine {
     if (this.finaleOutcome === 'caught_train') {
       const targetYawWave = -0.96; // faces directly toward 3/4 platform camera
 
+      const useGltfFinale =
+        this.currentLevel.characterId === 'bumping_man' &&
+        this.bumpingManAdapter.isUsingGltf();
+
       if (t < 1.15) {
         // Beat 1: Platform GOAL! celebration jump & V-pose
         const approachT = Math.min(1, t / 0.65);
@@ -4347,12 +5002,35 @@ export class GameEngine {
           -0.62,
           Math.min(1, t / 0.38)
         );
-        this.playerModel.rig.position.y = 0.04;
-        this.playerModel.rig.rotation.set(-0.14, 0, 0);
-        this.playerModel.leftArm.rotation.set(-2.78 + Math.sin(elapsed * 14) * 0.12, 0, 0.42);
-        this.playerModel.rightArm.rotation.set(-2.78 - Math.sin(elapsed * 14) * 0.12, 0, -0.42);
-        this.playerModel.leftLeg.rotation.x = t < 0.85 ? -0.3 : 0.1;
-        this.playerModel.rightLeg.rotation.x = t < 0.85 ? 0.3 : -0.1;
+        if (useGltfFinale) {
+          this.bumpingManAdapter.update({
+            mode: 'finale',
+            delta,
+            elapsed,
+            forwardSpeed: 0,
+            isGrounded: false,
+            playerVy: 0,
+            lateralVelocity: 0,
+            groundSlope: 0,
+            slideTimer: 0,
+            dashTimer: 0,
+            stumbleTimer: 0,
+            feverActive: false,
+            sprintActive: false,
+            finalePhase: 'hop',
+          });
+        } else {
+          this.playerModel.rig.position.y = 0.04;
+          this.playerModel.rig.rotation.set(-0.14, 0, 0);
+          this.playerModel.leftArm.rotation.set(-2.78 + Math.sin(elapsed * 14) * 0.12, 0, 0.42);
+          this.playerModel.rightArm.rotation.set(-2.78 - Math.sin(elapsed * 14) * 0.12, 0, -0.42);
+          this.playerModel.leftElbow?.rotation.set(-0.22, 0, 0);
+          this.playerModel.rightElbow?.rotation.set(-0.22, 0, 0);
+          this.playerModel.leftLeg.rotation.x = t < 0.85 ? -0.3 : 0.1;
+          this.playerModel.rightLeg.rotation.x = t < 0.85 ? 0.3 : -0.1;
+          this.playerModel.leftKnee?.rotation.set(0.25, 0, 0);
+          this.playerModel.rightKnee?.rotation.set(0.25, 0, 0);
+        }
 
         _v1.set(1.2, Math.min(platformY + 2.35, maxCamY), finaleZ + 5.8);
         _v2.set(6.3, platformY + 1.35, finaleZ);
@@ -4371,13 +5049,36 @@ export class GameEngine {
           Math.PI * 0.5,
           Math.min(1, (t - 1.15) / 0.25)
         );
-        const stride = Math.sin(walkT * Math.PI * 6) * 0.68;
-        this.playerModel.rig.position.y = 0;
-        this.playerModel.rig.rotation.set(0.1, 0, 0);
-        this.playerModel.leftLeg.rotation.x = stride;
-        this.playerModel.rightLeg.rotation.x = -stride;
-        this.playerModel.leftArm.rotation.set(-stride * 0.75, 0, 0.12);
-        this.playerModel.rightArm.rotation.set(stride * 0.75, 0, -0.12);
+        if (useGltfFinale) {
+          this.bumpingManAdapter.update({
+            mode: 'finale',
+            delta,
+            elapsed,
+            forwardSpeed: 4,
+            isGrounded: true,
+            playerVy: 0,
+            lateralVelocity: 0,
+            groundSlope: 0,
+            slideTimer: 0,
+            dashTimer: 0,
+            stumbleTimer: 0,
+            feverActive: false,
+            sprintActive: false,
+            finalePhase: 'walk',
+          });
+        } else {
+          const stride = Math.sin(walkT * Math.PI * 6) * 0.68;
+          this.playerModel.rig.position.y = 0;
+          this.playerModel.rig.rotation.set(0.1, 0, 0);
+          this.playerModel.leftLeg.rotation.x = stride;
+          this.playerModel.rightLeg.rotation.x = -stride;
+          this.playerModel.leftKnee?.rotation.set(0.22, 0, 0);
+          this.playerModel.rightKnee?.rotation.set(0.22, 0, 0);
+          this.playerModel.leftArm.rotation.set(-stride * 0.75, 0, 0.12);
+          this.playerModel.rightArm.rotation.set(stride * 0.75, 0, -0.12);
+          this.playerModel.leftElbow?.rotation.set(-0.35, 0, 0);
+          this.playerModel.rightElbow?.rotation.set(-0.35, 0, 0);
+        }
 
         _v1.set(1.55, Math.min(platformY + 2.05, maxCamY), finaleZ + 5.05);
         _v2.set(7.65, platformY + 1.32, finaleZ);
@@ -4392,12 +5093,35 @@ export class GameEngine {
           targetYawWave,
           turnT
         );
-        this.playerModel.rig.position.y = Math.abs(Math.sin(elapsed * 7.5)) * 0.03;
-        this.playerModel.rig.rotation.set(0, 0, 0);
-        this.playerModel.leftLeg.rotation.x = 0;
-        this.playerModel.rightLeg.rotation.x = 0;
-        this.playerModel.leftArm.rotation.set(-0.18, 0, 0.2);
-        this.playerModel.rightArm.rotation.set(-2.55, 0, -0.5 + Math.sin(elapsed * 14) * 0.44);
+        if (useGltfFinale) {
+          this.bumpingManAdapter.update({
+            mode: 'finale',
+            delta,
+            elapsed,
+            forwardSpeed: 0,
+            isGrounded: true,
+            playerVy: 0,
+            lateralVelocity: 0,
+            groundSlope: 0,
+            slideTimer: 0,
+            dashTimer: 0,
+            stumbleTimer: 0,
+            feverActive: false,
+            sprintActive: false,
+            finalePhase: 'wave',
+          });
+        } else {
+          this.playerModel.rig.position.y = Math.abs(Math.sin(elapsed * 7.5)) * 0.03;
+          this.playerModel.rig.rotation.set(0, 0, 0);
+          this.playerModel.leftLeg.rotation.x = 0;
+          this.playerModel.rightLeg.rotation.x = 0;
+          this.playerModel.leftKnee?.rotation.set(0, 0, 0);
+          this.playerModel.rightKnee?.rotation.set(0, 0, 0);
+          this.playerModel.leftArm.rotation.set(-0.18, 0, 0.2);
+          this.playerModel.rightArm.rotation.set(-2.55, 0, -0.5 + Math.sin(elapsed * 14) * 0.44);
+          this.playerModel.leftElbow?.rotation.set(-0.2, 0, 0);
+          this.playerModel.rightElbow?.rotation.set(-0.35, 0, 0);
+        }
 
         _v1.set(1.9, Math.min(platformY + 1.82, maxCamY), finaleZ + 4.35);
         _v2.set(7.92, platformY + 1.32, finaleZ);
@@ -4414,12 +5138,31 @@ export class GameEngine {
         }
         this.playerPos.set(8.08, platformY, finaleZ);
         this.playerModel.root.rotation.y = targetYawWave;
-        this.playerModel.rig.position.y = 0;
-        this.playerModel.rig.rotation.set(0, 0, 0);
-        this.playerModel.leftLeg.rotation.x = 0;
-        this.playerModel.rightLeg.rotation.x = 0;
-        this.playerModel.leftArm.rotation.set(-0.15, 0, 0.18);
-        this.playerModel.rightArm.rotation.set(-2.52, 0, -0.45 + Math.sin(elapsed * 12) * 0.32);
+        if (useGltfFinale) {
+          this.bumpingManAdapter.update({
+            mode: 'finale',
+            delta,
+            elapsed,
+            forwardSpeed: 0,
+            isGrounded: true,
+            playerVy: 0,
+            lateralVelocity: 0,
+            groundSlope: 0,
+            slideTimer: 0,
+            dashTimer: 0,
+            stumbleTimer: 0,
+            feverActive: false,
+            sprintActive: false,
+            finalePhase: 'wave',
+          });
+        } else {
+          this.playerModel.rig.position.y = 0;
+          this.playerModel.rig.rotation.set(0, 0, 0);
+          this.playerModel.leftLeg.rotation.x = 0;
+          this.playerModel.rightLeg.rotation.x = 0;
+          this.playerModel.leftArm.rotation.set(-0.15, 0, 0.18);
+          this.playerModel.rightArm.rotation.set(-2.52, 0, -0.45 + Math.sin(elapsed * 12) * 0.32);
+        }
 
         _v1.set(1.8, Math.min(platformY + 1.85, maxCamY), finaleZ + 4.55);
         _v2.set(7.92, platformY + 1.32, finaleZ);
@@ -4431,12 +5174,31 @@ export class GameEngine {
         this.playerPos.z -= (8.5 + moveT * 24) * delta;
         this.playerPos.y = platformY;
         this.playerModel.root.rotation.y = targetYawWave;
-        this.playerModel.rig.position.y = 0;
-        this.playerModel.rig.rotation.set(0, 0, 0);
-        this.playerModel.leftLeg.rotation.x = 0;
-        this.playerModel.rightLeg.rotation.x = 0;
-        this.playerModel.leftArm.rotation.set(-0.15, 0, 0.18);
-        this.playerModel.rightArm.rotation.set(-2.45, 0, -0.42 + Math.sin(elapsed * 10) * 0.25);
+        if (useGltfFinale) {
+          this.bumpingManAdapter.update({
+            mode: 'finale',
+            delta,
+            elapsed,
+            forwardSpeed: 0,
+            isGrounded: true,
+            playerVy: 0,
+            lateralVelocity: 0,
+            groundSlope: 0,
+            slideTimer: 0,
+            dashTimer: 0,
+            stumbleTimer: 0,
+            feverActive: false,
+            sprintActive: false,
+            finalePhase: 'wave',
+          });
+        } else {
+          this.playerModel.rig.position.y = 0;
+          this.playerModel.rig.rotation.set(0, 0, 0);
+          this.playerModel.leftLeg.rotation.x = 0;
+          this.playerModel.rightLeg.rotation.x = 0;
+          this.playerModel.leftArm.rotation.set(-0.15, 0, 0.18);
+          this.playerModel.rightArm.rotation.set(-2.45, 0, -0.42 + Math.sin(elapsed * 10) * 0.25);
+        }
 
         const pullT = THREE.MathUtils.clamp(moveT / 0.85, 0, 1);
         const easePull = pullT * pullT * (3 - 2 * pullT);
@@ -4481,18 +5243,40 @@ export class GameEngine {
     }
 
     // Missed train: player slumps in disbelief while train leaves platform in the distance!
-    this.playerModel.rig.position.y = THREE.MathUtils.damp(
-      this.playerModel.rig.position.y,
-      -0.45,
-      8,
-      delta
-    );
-    this.playerModel.rig.rotation.x = THREE.MathUtils.damp(
-      this.playerModel.rig.rotation.x,
-      0.55 + Math.sin(elapsed * 8) * 0.05,
-      8,
-      delta
-    );
+    if (
+      this.currentLevel.characterId === 'bumping_man' &&
+      this.bumpingManAdapter.isUsingGltf()
+    ) {
+      this.bumpingManAdapter.update({
+        mode: 'finale',
+        delta,
+        elapsed,
+        forwardSpeed: 0,
+        isGrounded: true,
+        playerVy: 0,
+        lateralVelocity: 0,
+        groundSlope: 0,
+        slideTimer: 0,
+        dashTimer: 0,
+        stumbleTimer: 0,
+        feverActive: false,
+        sprintActive: false,
+        finalePhase: 'missed',
+      });
+    } else {
+      this.playerModel.rig.position.y = THREE.MathUtils.damp(
+        this.playerModel.rig.position.y,
+        -0.45,
+        8,
+        delta
+      );
+      this.playerModel.rig.rotation.x = THREE.MathUtils.damp(
+        this.playerModel.rig.rotation.x,
+        0.55 + Math.sin(elapsed * 8) * 0.05,
+        8,
+        delta
+      );
+    }
     this.playerModel.root.position.copy(this.playerPos);
 
     _v1.set(this.playerPos.x + 2.6, this.playerPos.y + 2.5, this.playerPos.z + 4.8);
@@ -4543,8 +5327,13 @@ export class GameEngine {
     this.playerModel.rig.rotation.set(0, 0, 0);
     this.playerModel.leftArm.rotation.set(0, 0, 0);
     this.playerModel.rightArm.rotation.set(0, 0, 0);
+    this.playerModel.leftElbow?.rotation.set(0, 0, 0);
+    this.playerModel.rightElbow?.rotation.set(0, 0, 0);
     this.playerModel.leftLeg.rotation.set(0, 0, 0);
     this.playerModel.rightLeg.rotation.set(0, 0, 0);
+    this.playerModel.leftKnee?.rotation.set(0, 0, 0);
+    this.playerModel.rightKnee?.rotation.set(0, 0, 0);
+    this.bumpingManAdapter.resetTransformsAndIdle();
     this.playerModel.root.rotation.y = Math.PI;
 
     const prevBest = this.callbacks.getBestScore();
@@ -4873,15 +5662,38 @@ export class GameEngine {
       this.playerPos.y = baseGroundY + Math.sin(t * Math.PI) * 1.35 - t * 0.78;
       this.playerPos.z -= 4.2 * delta;
 
-      this.playerModel.rig.rotation.z -= sideSign * delta * 15.5;
-      this.playerModel.rig.rotation.x += delta * 7.5;
-      this.playerModel.leftArm.rotation.z = -1.25;
-      this.playerModel.rightArm.rotation.z = 1.25;
-      this.playerModel.leftLeg.rotation.z = -0.55;
-      this.playerModel.rightLeg.rotation.z = 0.55;
-      if (this.playerModel.dizzyStars) {
-        this.playerModel.dizzyStars.visible = true;
-        this.playerModel.dizzyStars.rotation.y += delta * 10;
+      if (
+        this.currentLevel.characterId === 'bumping_man' &&
+        this.bumpingManAdapter.isUsingGltf()
+      ) {
+        this.bumpingManAdapter.update({
+          mode: 'playing',
+          delta,
+          elapsed,
+          forwardSpeed: 0,
+          isGrounded: false,
+          playerVy: 0,
+          lateralVelocity: 0,
+          groundSlope: 0,
+          slideTimer: 0,
+          dashTimer: 0,
+          stumbleTimer: 0,
+          feverActive: false,
+          sprintActive: false,
+          trackFallPhase: 'falling',
+          trackFallSide: this.trackFallSide,
+        });
+      } else {
+        this.playerModel.rig.rotation.z -= sideSign * delta * 15.5;
+        this.playerModel.rig.rotation.x += delta * 7.5;
+        this.playerModel.leftArm.rotation.z = -1.25;
+        this.playerModel.rightArm.rotation.z = 1.25;
+        this.playerModel.leftLeg.rotation.z = -0.55;
+        this.playerModel.rightLeg.rotation.z = 0.55;
+        if (this.playerModel.dizzyStars) {
+          this.playerModel.dizzyStars.visible = true;
+          this.playerModel.dizzyStars.rotation.y += delta * 10;
+        }
       }
       this.playerModel.root.position.copy(this.playerPos);
 
@@ -4907,9 +5719,32 @@ export class GameEngine {
         baseGroundY - 0.4,
         this.playerPos.y + delta * 4.2 + Math.sin(elapsed * 22) * 0.14
       );
-      this.playerModel.rig.rotation.y += delta * 24;
-      this.playerModel.rig.rotation.z += delta * 20;
-      this.playerModel.rig.rotation.x += delta * 16;
+      if (
+        this.currentLevel.characterId === 'bumping_man' &&
+        this.bumpingManAdapter.isUsingGltf()
+      ) {
+        this.bumpingManAdapter.update({
+          mode: 'playing',
+          delta,
+          elapsed,
+          forwardSpeed: 0,
+          isGrounded: false,
+          playerVy: 0,
+          lateralVelocity: 0,
+          groundSlope: 0,
+          slideTimer: 0,
+          dashTimer: 0,
+          stumbleTimer: 0,
+          feverActive: false,
+          sprintActive: false,
+          trackFallPhase: 'train_hit',
+          trackFallSide: this.trackFallSide,
+        });
+      } else {
+        this.playerModel.rig.rotation.y += delta * 24;
+        this.playerModel.rig.rotation.z += delta * 20;
+        this.playerModel.rig.rotation.x += delta * 16;
+      }
       this.playerModel.root.position.copy(this.playerPos);
 
       this.shakeTrauma = Math.max(0.25, this.shakeTrauma - delta * 1.4);
@@ -5227,11 +6062,70 @@ export class GameEngine {
     this.starbursts.push({ sprite, age: 0, duration: 0.42 });
   }
 
+  private isStage1Active(): boolean {
+    return this.currentLevel.id === 'tokyo-station';
+  }
+
+  private resetStage1FxState(): void {
+    this.stage1BloomBoost = 0;
+    this.stage1ShaderPulse = 0;
+    this.stage1CamFovPunch = 0;
+    this.stage1CamLandingDip = 0;
+    this.stage1CamImpulseX = 0;
+    this.stage1CamImpulseZ = 0;
+    if (this.bloomPass && this.isStage1Active()) {
+      this.bloomPass.strength = this.stage1BaseBloom;
+    }
+    if (this.colorGradePass) {
+      this.colorGradePass.uniforms.uSpeedEdgeIntensity.value = 0;
+      this.colorGradePass.uniforms.uImpactPulse.value = 0;
+    }
+  }
+
+  private updateStage1ShaderAccents(delta: number): void {
+    const isS1 = this.isStage1Active();
+    this.stage1BloomBoost = THREE.MathUtils.damp(this.stage1BloomBoost, 0, 10, delta);
+    this.stage1ShaderPulse = THREE.MathUtils.damp(this.stage1ShaderPulse, 0, 12, delta);
+
+    if (this.bloomPass && this.qualityConfig.enableBloom && isS1) {
+      this.bloomPass.strength = this.stage1BaseBloom + this.stage1BloomBoost;
+    }
+    if (this.colorGradePass && !this.isSoftwareGl) {
+      if (isS1 && (this.mode === 'playing' || this.mode === 'finale')) {
+        const speedNorm = THREE.MathUtils.clamp(
+          (this.currentForwardSpeed - 10.6) / 6.2,
+          0,
+          1
+        );
+        const sprintTarget = THREE.MathUtils.clamp(
+          speedNorm * 0.68 +
+            (this.dashTimer > 0 ? 0.34 : 0) +
+            (this.feverTimer > 0 ? 0.45 : 0),
+          0,
+          1
+        );
+        this.colorGradePass.uniforms.uSpeedEdgeIntensity.value =
+          THREE.MathUtils.damp(
+            this.colorGradePass.uniforms.uSpeedEdgeIntensity.value,
+            sprintTarget,
+            10,
+            delta
+          );
+        this.colorGradePass.uniforms.uImpactPulse.value = this.stage1ShaderPulse;
+      } else {
+        this.colorGradePass.uniforms.uSpeedEdgeIntensity.value = 0;
+        this.colorGradePass.uniforms.uImpactPulse.value = 0;
+      }
+    }
+  }
+
   private emitWorldPopup(
     worldPos: THREE.Vector3,
     text: string,
     subtext: string | undefined,
-    variant: FloatingPopup['variant']
+    variant: FloatingPopup['variant'],
+    comboCount?: number,
+    emphasis?: FloatingPopup['emphasis']
   ): void {
     _proj.copy(worldPos);
     _proj.y += 1.4;
@@ -5250,11 +6144,20 @@ export class GameEngine {
       subtext,
       variant,
       createdAt: performance.now(),
+      comboCount,
+      emphasis,
     });
   }
 
   private updateCamera(delta: number): void {
     const sens = this.settings.cameraSensitivity;
+    const isStage1 = this.isStage1Active();
+    if (isStage1) {
+      this.stage1CamLandingDip = THREE.MathUtils.damp(this.stage1CamLandingDip, 0, 13, delta);
+      this.stage1CamImpulseX = THREE.MathUtils.damp(this.stage1CamImpulseX, 0, 14, delta);
+      this.stage1CamImpulseZ = THREE.MathUtils.damp(this.stage1CamImpulseZ, 0, 14, delta);
+      this.stage1CamFovPunch = THREE.MathUtils.damp(this.stage1CamFovPunch, 0, 10, delta);
+    }
     const groundY = this.world.getGroundY(this.playerPos.z);
     const groundSlope = this.world.getGroundSlope(this.playerPos.z);
     const jumpLift = Math.max(0, this.playerPos.y - groundY);
@@ -5263,7 +6166,13 @@ export class GameEngine {
       ? Math.sin(this.playerWalkPhase * 2) * 0.032
       : 0;
     const followDist = 5.45;
-    const rawFollowHeight = groundY + 2.55 + jumpLift * 0.42 + slideDip + strideBob;
+    const rawFollowHeight =
+      groundY +
+      2.55 +
+      jumpLift * 0.42 +
+      slideDip +
+      strideBob +
+      (isStage1 ? this.stage1CamLandingDip : 0);
     const camCeil = this.currentLevel.isGaijinStage
       ? (this.world.getCeilingHeight?.(this.playerPos.z) ?? null)
       : null;
@@ -5295,6 +6204,10 @@ export class GameEngine {
     const t = this.clock.elapsedTime * 48;
 
     this.camera.position.copy(this.camPos);
+    if (isStage1) {
+      this.camera.position.x += this.stage1CamImpulseX;
+      this.camera.position.z += this.stage1CamImpulseZ;
+    }
     if (shakeSq > 0.002) {
       this.camera.position.x += (Math.sin(t * 1.1) + (Math.random() - 0.5)) * 0.34 * shakeSq;
       this.camera.position.y += (Math.cos(t * 1.45) + (Math.random() - 0.5)) * 0.28 * shakeSq;
@@ -5306,18 +6219,19 @@ export class GameEngine {
     const h = this.container.clientHeight || window.innerHeight;
     const baseFov = w < h ? 66 : 58;
     const speedExtra = THREE.MathUtils.clamp((this.currentForwardSpeed - 8.6) * 0.85, 0, 8.5);
+    const stage1FovBoost = isStage1 ? this.stage1CamFovPunch : 0;
     const targetFov =
       this.feverTimer > 0
-        ? baseFov + speedExtra + 9
+        ? baseFov + speedExtra + 9 + stage1FovBoost * 0.5
         : this.dashTimer > 0
-          ? baseFov + speedExtra + 6
-          : baseFov + speedExtra;
+          ? baseFov + speedExtra + 6 + stage1FovBoost * 0.5
+          : baseFov + speedExtra + stage1FovBoost;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 9, delta);
       this.camera.updateProjectionMatrix();
     }
 
-    const baseExposure = this.currentLevel.id === 'tokyo-station' ? 1.1 : 1.05;
+    const baseExposure = this.stageBaseExposure;
     const targetExposure = this.feverTimer > 0 ? baseExposure + 0.1 : baseExposure;
     this.renderer.toneMappingExposure = THREE.MathUtils.damp(
       this.renderer.toneMappingExposure,
@@ -5513,7 +6427,7 @@ export class GameEngine {
       bumps: this.bumps,
       combo: this.combo,
       comboName: getComboTitle(this.combo),
-      multiplier: getComboMultiplier(this.combo) + (this.feverTimer > 0 ? 1 : 0),
+      multiplier: this.comboSystem.getActiveMultiplier(this.feverTimer > 0),
       comboTimerRatio: this.combo > 0 ? this.comboTimer / COMBO_RESET_SECONDS : 0,
       maxCombo: this.maxCombo,
       perfectBumps: this.perfectBumps,
@@ -5581,6 +6495,7 @@ export class GameEngine {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
@@ -5592,21 +6507,34 @@ export class GameEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    this.renderer.domElement.removeEventListener(
+      'webglcontextlost',
+      this.handleContextLost
+    );
+    this.renderer.domElement.removeEventListener(
+      'webglcontextrestored',
+      this.handleContextRestored
+    );
 
     this.clearSakePickups();
     this.vomitGeo.dispose();
     this.vomitMat.dispose();
     this.world.dispose();
     this.propDestruction.dispose();
+    this.stage1Vfx.dispose();
+    this.stage1LivingCrowd.dispose();
     this.npcManager.dispose();
+    this.bumpingManAdapter.dispose();
     this.textures.dispose();
     this.speedLineGeo.dispose();
     this.speedLineMat.dispose();
     this.atmosphereGeo.dispose();
     this.atmosphereMat.dispose();
-    if (this.scene.environment) {
-      this.scene.environment.dispose();
+    for (const tex of this.envProbeCache.values()) {
+      tex.dispose();
     }
+    this.envProbeCache.clear();
+    this.scene.environment = null;
     this.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -5689,68 +6617,278 @@ export class GameEngine {
     }
   }
 
-  private applyStageLighting(levelId: LevelId): void {
-    const isStage1 = levelId === 'tokyo-station';
-    if (isStage1) {
-      this.hemiLight.color.setHex(0x8ec5fc);
-      this.hemiLight.groundColor.setHex(0x5c4332);
-      this.hemiLight.intensity = 1.08;
-      this.keyLight.color.setHex(0xffc780);
-      this.keyLight.intensity = 1.95;
-      this.rimLight.color.setHex(0x38bdf8);
-      this.rimLight.intensity = 1.32;
-      this.sunFillLight.color.setHex(0xff9a52);
-      this.sunFillLight.intensity = 1.05;
-      this.renderer.toneMappingExposure = 1.1;
-      if (this.bloomPass) {
-        this.bloomPass.strength = 0.26;
-        this.bloomPass.radius = 0.38;
-        this.bloomPass.threshold = 0.9;
+  private resolveLightingThemeKey(
+    levelId: LevelId,
+    dailyCharId?: PlayerCharacterId
+  ): 'tokyo-station' | 'shinjuku-express' | 'kyoto-samurai' | 'osaka-dotonbori' | 'shibuya-crossing' {
+    if (levelId === 'daily-challenge') {
+      if (dailyCharId === 'school_kid') return 'shinjuku-express';
+      if (dailyCharId === 'samurai') return 'kyoto-samurai';
+      if (dailyCharId === 'drunk_salaryman') return 'osaka-dotonbori';
+      if (dailyCharId === 'american_gaijin') return 'shibuya-crossing';
+      return 'tokyo-station';
+    }
+    if (levelId === 'kyoto-shopping') return 'kyoto-samurai';
+    if (levelId === 'tokyo-underground') return 'tokyo-station';
+    return levelId;
+  }
+
+  private applyStageLighting(levelId: LevelId, dailyCharId?: PlayerCharacterId): void {
+    const theme = this.resolveLightingThemeKey(levelId, dailyCharId);
+
+    const presets: Record<
+      'tokyo-station' | 'shinjuku-express' | 'kyoto-samurai' | 'osaka-dotonbori' | 'shibuya-crossing',
+      {
+        hemiSky: number;
+        hemiGround: number;
+        hemiIntensity: number;
+        keyColor: number;
+        keyIntensity: number;
+        rimColor: number;
+        rimIntensity: number;
+        fillColor: number;
+        fillIntensity: number;
+        exposure: number;
+        bloomStrength: number;
+        bloomRadius: number;
+        bloomThreshold: number;
+        contrast: number;
+        saturation: number;
+        vignette: number;
+        warmTint: [number, number, number];
+        shadowCool: [number, number, number];
+        skyHex: number;
+        fogDensity: number;
       }
-      if (this.colorGradePass) {
-        this.colorGradePass.uniforms.uContrast.value = 1.08;
-        this.colorGradePass.uniforms.uSaturation.value = 1.14;
-        this.colorGradePass.uniforms.uVignette.value = 0.22;
-        (this.colorGradePass.uniforms.uWarmTint.value as THREE.Vector3).set(1.04, 1.0, 0.95);
-        (this.colorGradePass.uniforms.uShadowCool.value as THREE.Vector3).set(0.0, 0.012, 0.032);
-      }
-      if (this.scene.background instanceof THREE.Color) {
-        this.scene.background.setHex(0x162238);
-      }
-      if (this.scene.fog) {
-        const fog = this.scene.fog as THREE.FogExp2;
-        fog.color.setHex(0x162238);
-        fog.density = 0.005;
-      }
-    } else {
-      this.hemiLight.color.setHex(0xe0f2fe);
-      this.hemiLight.groundColor.setHex(0x1e293b);
-      this.hemiLight.intensity = 0.98;
-      this.keyLight.color.setHex(0xfff4e0);
-      this.keyLight.intensity = 1.62;
-      this.rimLight.color.setHex(0x38bdf8);
-      this.rimLight.intensity = 0.92;
-      this.sunFillLight.color.setHex(0x93c5fd);
-      this.sunFillLight.intensity = 0.35;
-      this.renderer.toneMappingExposure = 1.05;
-      if (this.bloomPass) {
-        this.bloomPass.strength = 0.16;
-        this.bloomPass.radius = 0.28;
-        this.bloomPass.threshold = 1.08;
-      }
-      if (this.colorGradePass) {
-        this.colorGradePass.uniforms.uContrast.value = 1.05;
-        this.colorGradePass.uniforms.uSaturation.value = 1.08;
-        this.colorGradePass.uniforms.uVignette.value = 0.18;
-        (this.colorGradePass.uniforms.uWarmTint.value as THREE.Vector3).set(1.01, 1.0, 0.98);
-        (this.colorGradePass.uniforms.uShadowCool.value as THREE.Vector3).set(0.004, 0.008, 0.02);
+    > = {
+      'tokyo-station': {
+        hemiSky: 0x3b4d70,
+        hemiGround: 0x141216,
+        hemiIntensity: 0.56,
+        keyColor: 0xffd79e,
+        keyIntensity: 1.42,
+        rimColor: 0x38bdf8,
+        rimIntensity: 0.72,
+        fillColor: 0xf59e0b,
+        fillIntensity: 0.58,
+        exposure: 0.9,
+        bloomStrength: 0.12,
+        bloomRadius: 0.22,
+        bloomThreshold: 1.18,
+        contrast: 1.14,
+        saturation: 1.09,
+        vignette: 0.24,
+        warmTint: [1.03, 0.99, 0.93],
+        shadowCool: [0.004, 0.009, 0.024],
+        skyHex: 0x070d1b,
+        fogDensity: 0.0036,
+      },
+      'shinjuku-express': {
+        hemiSky: 0x4c287a,
+        hemiGround: 0x0b0714,
+        hemiIntensity: 0.54,
+        keyColor: 0xffd2be,
+        keyIntensity: 1.30,
+        rimColor: 0xec4899,
+        rimIntensity: 1.24,
+        fillColor: 0x22d3ee,
+        fillIntensity: 0.60,
+        exposure: 0.89,
+        bloomStrength: 0.16,
+        bloomRadius: 0.25,
+        bloomThreshold: 1.14,
+        contrast: 1.15,
+        saturation: 1.10,
+        vignette: 0.27,
+        warmTint: [1.03, 0.96, 1.01],
+        shadowCool: [0.012, 0.004, 0.028],
+        skyHex: 0x090517,
+        fogDensity: 0.0034,
+      },
+      'kyoto-samurai': {
+        hemiSky: 0x3b2742,
+        hemiGround: 0x0e0807,
+        hemiIntensity: 0.52,
+        keyColor: 0xffc970,
+        keyIntensity: 1.34,
+        rimColor: 0xef4444,
+        rimIntensity: 1.14,
+        fillColor: 0xf97316,
+        fillIntensity: 0.56,
+        exposure: 0.89,
+        bloomStrength: 0.15,
+        bloomRadius: 0.25,
+        bloomThreshold: 1.15,
+        contrast: 1.16,
+        saturation: 1.08,
+        vignette: 0.28,
+        warmTint: [1.04, 0.98, 0.90],
+        shadowCool: [0.016, 0.005, 0.016],
+        skyHex: 0x0c070b,
+        fogDensity: 0.0034,
+      },
+      'osaka-dotonbori': {
+        hemiSky: 0x1e3a6e,
+        hemiGround: 0x070a14,
+        hemiIntensity: 0.52,
+        keyColor: 0xffc46b,
+        keyIntensity: 1.30,
+        rimColor: 0x06b6d4,
+        rimIntensity: 1.26,
+        fillColor: 0xf97316,
+        fillIntensity: 0.54,
+        exposure: 0.89,
+        bloomStrength: 0.16,
+        bloomRadius: 0.25,
+        bloomThreshold: 1.14,
+        contrast: 1.16,
+        saturation: 1.10,
+        vignette: 0.28,
+        warmTint: [1.03, 0.99, 0.93],
+        shadowCool: [0.003, 0.010, 0.028],
+        skyHex: 0x050916,
+        fogDensity: 0.0033,
+      },
+      'shibuya-crossing': {
+        hemiSky: 0x2b4c8c,
+        hemiGround: 0x080c16,
+        hemiIntensity: 0.58,
+        keyColor: 0xffe4b5,
+        keyIntensity: 1.34,
+        rimColor: 0x38bdf8,
+        rimIntensity: 1.24,
+        fillColor: 0xa3e635,
+        fillIntensity: 0.42,
+        exposure: 0.91,
+        bloomStrength: 0.16,
+        bloomRadius: 0.25,
+        bloomThreshold: 1.14,
+        contrast: 1.15,
+        saturation: 1.09,
+        vignette: 0.26,
+        warmTint: [1.00, 1.00, 0.96],
+        shadowCool: [0.003, 0.009, 0.028],
+        skyHex: 0x070c1a,
+        fogDensity: 0.0031,
+      },
+    };
+
+    const p = presets[theme];
+    this.hemiLight.color.setHex(p.hemiSky);
+    this.hemiLight.groundColor.setHex(p.hemiGround);
+    this.hemiLight.intensity = p.hemiIntensity;
+    this.keyLight.color.setHex(p.keyColor);
+    this.keyLight.intensity = p.keyIntensity;
+    this.rimLight.color.setHex(p.rimColor);
+    this.rimLight.intensity = p.rimIntensity;
+    this.sunFillLight.color.setHex(p.fillColor);
+    this.sunFillLight.intensity = p.fillIntensity;
+
+    this.stageBaseExposure = p.exposure;
+    this.renderer.toneMappingExposure = p.exposure;
+
+    if (theme === 'tokyo-station') {
+      this.stage1BaseBloom = p.bloomStrength;
+    }
+    if (this.bloomPass) {
+      this.bloomPass.strength = p.bloomStrength;
+      this.bloomPass.radius = p.bloomRadius;
+      this.bloomPass.threshold = p.bloomThreshold;
+    }
+    if (this.colorGradePass) {
+      this.colorGradePass.uniforms.uContrast.value = p.contrast;
+      this.colorGradePass.uniforms.uSaturation.value = p.saturation;
+      this.colorGradePass.uniforms.uVignette.value = p.vignette;
+      (this.colorGradePass.uniforms.uWarmTint.value as THREE.Vector3).set(...p.warmTint);
+      (this.colorGradePass.uniforms.uShadowCool.value as THREE.Vector3).set(...p.shadowCool);
+    }
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.setHex(p.skyHex);
+    }
+    if (this.scene.fog) {
+      const fog = this.scene.fog as THREE.FogExp2;
+      fog.color.setHex(p.skyHex);
+      fog.density = p.fogDensity;
+    }
+    if (!this.isSoftwareGl) {
+      const envTex = this.getStageEnvironmentTexture(theme);
+      if (envTex) {
+        this.scene.environment = envTex;
       }
     }
   }
 
-  private createStationEnvironmentTexture(): THREE.Texture | null {
+  private getStageEnvironmentTexture(
+    theme: 'tokyo-station' | 'shinjuku-express' | 'kyoto-samurai' | 'osaka-dotonbori' | 'shibuya-crossing'
+  ): THREE.Texture | null {
+    const cached = this.envProbeCache.get(theme);
+    if (cached) return cached;
+    const created = this.createStationEnvironmentTexture(theme);
+    if (created) {
+      this.envProbeCache.set(theme, created);
+    }
+    return created;
+  }
+
+  private createStationEnvironmentTexture(
+    theme: 'tokyo-station' | 'shinjuku-express' | 'kyoto-samurai' | 'osaka-dotonbori' | 'shibuya-crossing' = 'tokyo-station'
+  ): THREE.Texture | null {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const disposables: Array<{ dispose: () => void }> = [];
+
+    const probePalette: Record<
+      'tokyo-station' | 'shinjuku-express' | 'kyoto-samurai' | 'osaka-dotonbori' | 'shibuya-crossing',
+      {
+        zenith: [number, number, number];
+        rightHorizon: [number, number, number];
+        leftHorizon: [number, number, number];
+        troffer: [number, number, number];
+        arch: [number, number, number];
+        floorBase: [number, number, number];
+      }
+    > = {
+      'tokyo-station': {
+        zenith: [0.05, 0.08, 0.15],
+        rightHorizon: [1.65, 0.78, 0.28],
+        leftHorizon: [0.28, 0.42, 0.78],
+        troffer: [1.12, 0.88, 0.48],
+        arch: [0.20, 1.55, 3.6],
+        floorBase: [0.05, 0.055, 0.08],
+      },
+      'shinjuku-express': {
+        zenith: [0.07, 0.03, 0.14],
+        rightHorizon: [1.65, 0.36, 0.92],
+        leftHorizon: [0.24, 0.95, 1.35],
+        troffer: [1.14, 0.72, 0.88],
+        arch: [3.8, 0.48, 2.55],
+        floorBase: [0.06, 0.04, 0.10],
+      },
+      'kyoto-samurai': {
+        zenith: [0.07, 0.03, 0.06],
+        rightHorizon: [1.55, 0.56, 0.18],
+        leftHorizon: [0.85, 0.36, 0.22],
+        troffer: [1.18, 0.78, 0.32],
+        arch: [3.4, 0.42, 0.28],
+        floorBase: [0.07, 0.04, 0.04],
+      },
+      'osaka-dotonbori': {
+        zenith: [0.03, 0.05, 0.12],
+        rightHorizon: [1.65, 0.68, 0.18],
+        leftHorizon: [0.18, 1.25, 1.55],
+        troffer: [1.12, 0.80, 0.34],
+        arch: [0.22, 2.65, 3.85],
+        floorBase: [0.04, 0.06, 0.10],
+      },
+      'shibuya-crossing': {
+        zenith: [0.04, 0.07, 0.15],
+        rightHorizon: [0.28, 1.35, 1.75],
+        leftHorizon: [1.42, 0.42, 1.08],
+        troffer: [1.05, 0.92, 0.56],
+        arch: [0.45, 2.45, 4.15],
+        floorBase: [0.05, 0.07, 0.11],
+      },
+    };
+    const pal = probePalette[theme];
 
     try {
       // Procedural HDR HalfFloat Equirectangular Station Probe (true >1.0 specular peaks for PBR metals & wet granite)
@@ -5773,51 +6911,48 @@ export class GameEngine {
           const dirX = -sinTheta * Math.sin(phi);
           const dirZ = -sinTheta * Math.cos(phi);
 
-          let r = 0.14;
-          let g = 0.19;
-          let b = 0.28;
+          let r = pal.zenith[0];
+          let g = pal.zenith[1];
+          let b = pal.zenith[2];
 
           if (dirY > 0.02) {
-            // Upper hemisphere: vaulted steel station ceiling + sunset +X window + cool -X commuter bounce
             const sunsetFacing = Math.max(0, dirX);
             const horizonBand = Math.exp(-Math.pow((dirY - 0.12) * 5.2, 2.0));
             const sunsetGlow = Math.pow(sunsetFacing, 1.8) * horizonBand;
             const zenith = Math.pow(Math.max(0, dirY), 1.4);
 
-            r = 0.12 + 0.06 * zenith + sunsetGlow * 3.6;
-            g = 0.18 + 0.10 * zenith + sunsetGlow * 1.55;
-            b = 0.30 + 0.22 * zenith + sunsetGlow * 0.55;
+            r = pal.zenith[0] + pal.zenith[0] * 0.8 * zenith + sunsetGlow * pal.rightHorizon[0];
+            g = pal.zenith[1] + pal.zenith[1] * 0.8 * zenith + sunsetGlow * pal.rightHorizon[1];
+            b = pal.zenith[2] + pal.zenith[2] * 0.8 * zenith + sunsetGlow * pal.rightHorizon[2];
 
-            // Left parked commuter silver-blue bounce + warm train window strip
             const trainFacing = Math.max(0, -dirX) * Math.exp(-Math.pow((dirY - 0.14) * 5.0, 2.0));
-            r += trainFacing * 0.72;
-            g += trainFacing * 0.88;
-            b += trainFacing * 1.25;
+            r += trainFacing * pal.leftHorizon[0];
+            g += trainFacing * pal.leftHorizon[1];
+            b += trainFacing * pal.leftHorizon[2];
 
-            // Three longitudinal overhead warm-white LED ceiling troffers
+            // Three longitudinal overhead warm LED ceiling troffers
             const xProj = dirX / Math.max(0.25, dirY);
             const trofferMask =
               Math.exp(-Math.pow(Math.abs(xProj), 2.4) * 9.0) +
               Math.exp(-Math.pow(Math.abs(xProj - 0.58), 2.4) * 10.0) +
               Math.exp(-Math.pow(Math.abs(xProj + 0.58), 2.4) * 10.0);
             const overheadCap = THREE.MathUtils.smoothstep(dirY, 0.38, 0.72);
-            const ledStrength = trofferMask * overheadCap * 4.4;
-            r += ledStrength * 1.05;
-            g += ledStrength * 0.94;
-            b += ledStrength * 0.76;
+            const ledStrength = trofferMask * overheadCap * 3.1;
+            r += ledStrength * pal.troffer[0];
+            g += ledStrength * pal.troffer[1];
+            b += ledStrength * pal.troffer[2];
 
-            // Vivid cyan station vault neon ribs running along sides
+            // Vivid neon vault ribs running along sides
             const archBand = Math.exp(-Math.pow((dirY - 0.46) * 7.5, 2.0)) * (0.45 + 0.55 * Math.abs(Math.cos(dirZ * 6.0)));
             const sideArch = archBand * THREE.MathUtils.smoothstep(Math.abs(dirX), 0.28, 0.78);
-            r += sideArch * 0.35;
-            g += sideArch * 2.15;
-            b += sideArch * 4.2;
+            r += sideArch * pal.arch[0];
+            g += sideArch * pal.arch[1];
+            b += sideArch * pal.arch[2];
           } else {
-            // Lower hemisphere: granite floor warm/cool bounce
             const floorDepth = Math.min(1, -dirY);
-            r = 0.16 - floorDepth * 0.06 + Math.max(0, dirX) * 0.14;
-            g = 0.15 - floorDepth * 0.05;
-            b = 0.20 - floorDepth * 0.06 + Math.max(0, -dirX) * 0.08;
+            r = Math.max(0.01, pal.floorBase[0] - floorDepth * 0.02 + Math.max(0, dirX) * 0.05);
+            g = Math.max(0.01, pal.floorBase[1] - floorDepth * 0.02);
+            b = Math.max(0.01, pal.floorBase[2] - floorDepth * 0.03 + Math.max(0, -dirX) * 0.04);
           }
 
           const idx = (y * width + x) * 4;

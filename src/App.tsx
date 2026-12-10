@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Component, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { GameEngine } from './game/GameEngine';
 import {
   DailyChallengeConfig,
@@ -206,7 +206,54 @@ type ActiveModal =
   | 'levels'
   | 'daily';
 
+class GameErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: string | null }
+> {
+  state = { error: null as string | null };
+
+  static getDerivedStateFromError(error: unknown) {
+    return {
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Unexpected error while loading the game.',
+    };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950 p-6 text-center">
+          <div className="max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-xl">
+            <h2 className="font-arcade text-3xl text-amber-300">
+              Game Load Error
+            </h2>
+            <p className="mt-2 text-sm text-slate-300">{this.state.error}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-4 cursor-pointer rounded-xl bg-amber-400 px-5 py-2.5 font-arcade text-xl text-slate-950 hover:bg-amber-300"
+            >
+              Reload Game
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
+  return (
+    <GameErrorBoundary>
+      <BumpingManApp />
+    </GameErrorBoundary>
+  );
+}
+
+function BumpingManApp() {
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
 
@@ -337,29 +384,46 @@ export default function App() {
     (levelId: LevelId) => {
       soundEngine.playUiClick();
       setSelectedLevelId(levelId);
-      if (levelId === 'daily-challenge') {
-        setHud(makeInitialHud('daily-challenge', dailyChallenge));
-        engineRef.current?.previewDailyChallenge(dailyChallenge);
-      } else {
-        setHud(makeInitialHud(levelId));
-        engineRef.current?.previewLevel(levelId);
+      try {
+        if (levelId === 'daily-challenge') {
+          setHud(makeInitialHud('daily-challenge', dailyChallenge));
+          engineRef.current?.previewDailyChallenge(dailyChallenge);
+        } else {
+          setHud(makeInitialHud(levelId));
+          engineRef.current?.previewLevel(levelId);
+        }
+      } catch (err) {
+        setWebglError(
+          err instanceof Error ? err.message : 'Unable to switch stage preview.'
+        );
       }
     },
     [dailyChallenge]
   );
 
   const handleStartDaily = useCallback(() => {
-    const freshDaily = getDailyChallenge();
-    setDailyChallenge(freshDaily);
-    setDailyRecord(loadDailyRecord(freshDaily.dateKey));
-    soundEngine.playUiClick();
-    setSelectedLevelId('daily-challenge');
-    setActiveModal(null);
-    setGameOverSummary(null);
-    setPopups([]);
-    setHud(makeInitialHud('daily-challenge', freshDaily));
-    engineRef.current?.startDailyRun(freshDaily);
-    setScreen('playing');
+    const engine = engineRef.current;
+    if (!engine) {
+      setWebglError('3D engine failed to initialize. Please reload to retry.');
+      return;
+    }
+    try {
+      const freshDaily = getDailyChallenge();
+      setDailyChallenge(freshDaily);
+      setDailyRecord(loadDailyRecord(freshDaily.dateKey));
+      soundEngine.playUiClick();
+      setSelectedLevelId('daily-challenge');
+      setActiveModal(null);
+      setGameOverSummary(null);
+      setPopups([]);
+      setHud(makeInitialHud('daily-challenge', freshDaily));
+      engine.startDailyRun(freshDaily);
+      setScreen('playing');
+    } catch (err) {
+      setWebglError(
+        err instanceof Error ? err.message : 'Unable to start Daily Challenge.'
+      );
+    }
   }, []);
 
   const handleStartGame = useCallback(
@@ -369,14 +433,25 @@ export default function App() {
         handleStartDaily();
         return;
       }
-      soundEngine.playUiClick();
-      setSelectedLevelId(targetId);
-      setActiveModal(null);
-      setGameOverSummary(null);
-      setPopups([]);
-      setHud(makeInitialHud(targetId));
-      engineRef.current?.startNewRun(targetId);
-      setScreen('playing');
+      const engine = engineRef.current;
+      if (!engine) {
+        setWebglError('3D engine failed to initialize. Please reload to retry.');
+        return;
+      }
+      try {
+        soundEngine.playUiClick();
+        setSelectedLevelId(targetId);
+        setActiveModal(null);
+        setGameOverSummary(null);
+        setPopups([]);
+        setHud(makeInitialHud(targetId));
+        engine.startNewRun(targetId);
+        setScreen('playing');
+      } catch (err) {
+        setWebglError(
+          err instanceof Error ? err.message : 'Unable to start stage.'
+        );
+      }
     },
     [selectedLevelId, handleStartDaily]
   );
@@ -469,11 +544,18 @@ export default function App() {
 
       {webglError && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950 p-6 text-center">
-          <div className="max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6">
+          <div className="max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-xl">
             <h2 className="font-arcade text-3xl text-amber-300">
               3D Graphics Unavailable
             </h2>
             <p className="mt-2 text-sm text-slate-300">{webglError}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-4 cursor-pointer rounded-xl bg-amber-400 px-5 py-2.5 font-arcade text-xl text-slate-950 hover:bg-amber-300"
+            >
+              Retry
+            </button>
           </div>
         </div>
       )}

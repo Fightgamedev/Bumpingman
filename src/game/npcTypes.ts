@@ -3,6 +3,7 @@ import { NpcArchetype, NpcCategory } from '../types/game';
 import { ArticulatedCharacter } from './characterFactory';
 import { DialogueLine } from './npcDialogue';
 import type { NPCPhysicsController } from './npcPhysics';
+import type { Stage1NpcVisualAdapter } from './stage1NpcVisualAdapter';
 
 export type NpcBehaviorClass =
   | 'lightweight'
@@ -14,12 +15,24 @@ export type NpcBehaviorClass =
 
 export type NpcAiState =
   | 'patrol'
+  | 'surprised'
   | 'chase'
   | 'lunge_windup'
   | 'lunging'
+  | 'stumbling'
+  | 'getting_up'
   | 'recovering'
   | 'panicking'
+  | 'comedian_gag'
   | 'knocked';
+
+export type ComedianGagVariant =
+  | 'helicopter_spin'
+  | 'briefcase_explosion'
+  | 'exaggerated_stumble'
+  | 'dramatic_knees'
+  | 'combo_jackpot'
+  | 'backflip_recovery';
 
 /**
  * Injectable physics, AI, and scoring configuration object per NPC instance.
@@ -29,10 +42,15 @@ export interface NPCPhysicsConfig {
   effectiveCategory: NpcCategory;
   mass: number;
   knockbackResistance: number; // 0 = ragdolls easily, 0.9 = immovable tank
+  impactSensitivity: number; // scales knockback & chain impact responsiveness
   movementSpeed: number;
   reactionDistance: number;
   collisionStrength: number;
   recoveryTime: number;
+  rotationResponse: number; // angular spin/roll multiplier on impact
+  stumbleDuration: number; // duration of stumbling stagger before recovering or falling
+  maxReactionVelocity: number; // velocity clamp preventing tunneling/explosive launches
+  maxChaseDuration: number; // max chase window before aggressive NPC gives up
   attackCooldown: number;
   scoreValue: number;
   specialMultiplier: number;
@@ -49,6 +67,7 @@ export interface NpcStageRuleFlags {
   isSamuraiStage: boolean;
   isDrunkStage: boolean;
   isGaijinStage: boolean;
+  isStage1?: boolean;
 }
 
 export interface RunnerNpc {
@@ -57,9 +76,12 @@ export interface RunnerNpc {
   category: NpcCategory;
   active: boolean;
   model: ArticulatedCharacter;
+  stage1VisualAdapter?: Stage1NpcVisualAdapter;
   pos: THREE.Vector3;
   baseX: number;
   yaw: number;
+  prevYaw: number;
+  turnBank: number;
   walkDirZ: number; // +1 = walking toward player (+Z), -1 = walking forward (-Z)
   baseSpeed: number;
   walkPhase: number;
@@ -69,10 +91,19 @@ export interface RunnerNpc {
   aiState: NpcAiState;
   state: 'walking' | 'chasing' | 'knocked'; // legacy mirror for HUD/external checks
   stateTimer: number;
+  stateDuration: number;
+  chaseElapsed: number;
   attackCooldownTimer: number;
   lungeTargetX: number;
   panicDirX: number;
   panicCooldown: number;
+  recoveryImmunityTimer: number;
+  lookAtPlayerWeight: number;
+  comedianGag: ComedianGagVariant;
+  comedianGagTriggered: boolean;
+  hasScoredPlayerBump: boolean;
+  hasScoredChain: boolean;
+  lodAccum: number;
   stats: NPCPhysicsConfig;
   physicsController: NPCPhysicsController;
 

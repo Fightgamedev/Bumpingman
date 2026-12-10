@@ -1,3 +1,5 @@
+import { NpcArchetype } from '../types/game';
+import { ChainReactionKind } from './npcPhysics';
 import { RunnerNpc } from './npcTypes';
 
 export const COMBO_RESET_SECONDS = 4.8;
@@ -7,6 +9,18 @@ export function getComboMultiplier(combo: number): number {
   return Math.min(6, 1 + Math.floor((combo - 1) / 2));
 }
 
+/**
+ * Arcade combo progression callout labels for Stage 1 milestone banners & popups.
+ */
+export function getStage1ComboTierLabel(combo: number): string {
+  if (combo >= 10) return 'LEGENDARY COMBO!!';
+  if (combo >= 8) return 'STATION MAYHEM!!';
+  if (combo >= 5) return 'CHAOS COMBO!!';
+  if (combo >= 3) return 'TRIPLE BUMP!';
+  if (combo === 2) return 'DOUBLE BUMP!';
+  return 'NORMAL BUMP';
+}
+
 export interface BumpScoreResult {
   scored: boolean;
   pointsAwarded: number;
@@ -14,6 +28,8 @@ export interface BumpScoreResult {
   newCombo: number;
   unlockedShield: boolean;
   chargeGain: number;
+  varietyBonus: boolean;
+  tierLabel: string;
 }
 
 export interface ChainScoreResult {
@@ -22,13 +38,14 @@ export interface ChainScoreResult {
   multiplier: number;
   newCombo: number;
   chainDepth: number;
+  tierLabel: string;
 }
 
 /**
  * Separated scoring & combo subsystem:
- * - Tracks 4.8s combo window
- * - Prevents duplicate scoring via per-hit hitToken registry
- * - Computes special character multipliers & capped NPC-to-NPC chain bonuses
+ * - Tracks 4.8s combo window & temporary Comedian multiplier bonus
+ * - Prevents duplicate scoring via per-hit hitToken registry + recovered NPC guard
+ * - Computes special character multipliers, collision variety bonuses, & capped NPC-to-NPC chains
  */
 export class ComboScoringSystem {
   public score = 0;
@@ -39,7 +56,9 @@ export class ComboScoringSystem {
   public maxCombo = 0;
   public perfectBumps = 0;
   public chainReactions = 0;
+  public comedianBonusTimer = 0;
 
+  private lastBumpArchetype: NpcArchetype | null = null;
   private scoredTokens = new Set<number>();
 
   public reset(): void {
@@ -51,6 +70,8 @@ export class ComboScoringSystem {
     this.maxCombo = 0;
     this.perfectBumps = 0;
     this.chainReactions = 0;
+    this.comedianBonusTimer = 0;
+    this.lastBumpArchetype = null;
     this.scoredTokens.clear();
   }
 
@@ -60,13 +81,22 @@ export class ComboScoringSystem {
       if (this.comboTimer <= 0) {
         this.combo = 0;
         this.comboTimer = 0;
+        this.lastBumpArchetype = null;
       }
+    }
+    if (this.comedianBonusTimer > 0) {
+      this.comedianBonusTimer = Math.max(0, this.comedianBonusTimer - delta);
     }
   }
 
   public resetCombo(): void {
     this.combo = 0;
     this.comboTimer = 0;
+    this.lastBumpArchetype = null;
+  }
+
+  public activateComedianMultiplier(seconds = 6.0): void {
+    this.comedianBonusTimer = Math.max(this.comedianBonusTimer, seconds);
   }
 
   public registerPlayerBump(
@@ -78,10 +108,14 @@ export class ComboScoringSystem {
       shieldActive: boolean;
       noAbilities: boolean;
       dailyScoreBonusPct: number;
+      isStage1?: boolean;
     }
   ): BumpScoreResult {
-    // Prevent duplicate collision scoring on the same knock instance
-    if (npc.hitToken > 0 && this.scoredTokens.has(npc.hitToken)) {
+    // Prevent duplicate collision scoring on the same knock instance OR recovered Stage 1 NPCs
+    if (
+      (npc.hitToken > 0 && this.scoredTokens.has(npc.hitToken)) ||
+      (options.isStage1 && npc.hasScoredPlayerBump)
+    ) {
       return {
         scored: false,
         pointsAwarded: 0,
@@ -89,10 +123,23 @@ export class ComboScoringSystem {
         newCombo: this.combo,
         unlockedShield: false,
         chargeGain: 0,
+        varietyBonus: false,
+        tierLabel: getStage1ComboTierLabel(this.combo),
       };
     }
     if (npc.hitToken > 0) {
       this.recordToken(npc.hitToken);
+    }
+    if (options.isStage1) {
+      npc.hasScoredPlayerBump = true;
+    }
+
+    const isVariety =
+      Boolean(options.isStage1) &&
+      this.lastBumpArchetype !== null &&
+      this.lastBumpArchetype !== npc.archetype;
+    if (options.isStage1) {
+      this.lastBumpArchetype = npc.archetype;
     }
 
     this.bumps += 1;
@@ -113,9 +160,12 @@ export class ComboScoringSystem {
 
     const multiplier = this.getActiveMultiplier(options.feverActive);
     const specialMul = npc.stats.specialMultiplier;
+    const varietyScale = isVariety ? 1.15 : 1.0;
     const basePts = npc.stats.scoreValue + (options.isPerfect ? 60 : 0);
     const dailyBonusScale = 1 + options.dailyScoreBonusPct / 100;
-    const pointsAwarded = Math.round(basePts * specialMul * multiplier * dailyBonusScale);
+    const pointsAwarded = Math.round(
+      basePts * specialMul * varietyScale * multiplier * dailyBonusScale
+    );
     this.score += pointsAwarded;
 
     const isSpecialHigh =
@@ -135,6 +185,8 @@ export class ComboScoringSystem {
       newCombo: this.combo,
       unlockedShield,
       chargeGain,
+      varietyBonus: isVariety,
+      tierLabel: getStage1ComboTierLabel(this.combo),
     };
   }
 
@@ -146,13 +198,16 @@ export class ComboScoringSystem {
       isSamurai: boolean;
       feverActive: boolean;
       dailyScoreBonusPct: number;
+      isStage1?: boolean;
+      reactionKind?: ChainReactionKind;
     }
   ): ChainScoreResult {
     if (
       chainDepth > 3 ||
       chainImpactIndex > 3 ||
       victim.hitToken <= 0 ||
-      this.scoredTokens.has(victim.hitToken)
+      this.scoredTokens.has(victim.hitToken) ||
+      (options.isStage1 && (victim.hasScoredChain || victim.hasScoredPlayerBump))
     ) {
       return {
         scored: false,
@@ -160,10 +215,14 @@ export class ComboScoringSystem {
         multiplier: this.getActiveMultiplier(options.feverActive),
         newCombo: this.combo,
         chainDepth,
+        tierLabel: getStage1ComboTierLabel(this.combo),
       };
     }
 
     this.recordToken(victim.hitToken);
+    if (options.isStage1) {
+      victim.hasScoredChain = true;
+    }
     this.bumps += 1;
     this.chainReactions += 1;
     if (options.isSamurai) {
@@ -177,9 +236,13 @@ export class ComboScoringSystem {
 
     const multiplier = this.getActiveMultiplier(options.feverActive);
     const dailyBonusScale = 1 + options.dailyScoreBonusPct / 100;
-    const chainScale = 0.75 + Math.max(chainDepth, chainImpactIndex) * 0.35;
+    const isHeavyRicochet = options.reactionKind === 'heavy_ricochet';
+    const chainScale = isHeavyRicochet
+      ? 0.95 + chainDepth * 0.25
+      : 0.75 + Math.max(chainDepth, chainImpactIndex) * 0.35;
+    const baseScoreVal = Math.max(100, victim.stats.scoreValue || 120);
     const pointsAwarded = Math.round(
-      victim.stats.scoreValue *
+      baseScoreVal *
         victim.stats.specialMultiplier *
         chainScale *
         multiplier *
@@ -193,16 +256,20 @@ export class ComboScoringSystem {
       multiplier,
       newCombo: this.combo,
       chainDepth,
+      tierLabel: getStage1ComboTierLabel(this.combo),
     };
   }
 
   public getActiveMultiplier(feverActive: boolean): number {
-    return getComboMultiplier(this.combo) + (feverActive ? 1 : 0);
+    return (
+      getComboMultiplier(this.combo) +
+      (feverActive ? 1 : 0) +
+      (this.comedianBonusTimer > 0 ? 1 : 0)
+    );
   }
 
   private recordToken(token: number): void {
     if (this.scoredTokens.size > 400) {
-      // Keep bounded without risking recent active tokens
       const first = this.scoredTokens.values().next().value;
       if (first !== undefined) this.scoredTokens.delete(first);
     }

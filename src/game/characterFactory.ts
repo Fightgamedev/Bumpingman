@@ -17,8 +17,12 @@ export interface ArticulatedCharacter {
   torso: THREE.Mesh;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
+  leftElbow?: THREE.Group;
+  rightElbow?: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
+  leftKnee?: THREE.Group;
+  rightKnee?: THREE.Group;
   upperBody?: THREE.Group;
   lowerBody?: THREE.Group;
   sliceCapTop?: THREE.Mesh;
@@ -42,6 +46,7 @@ export interface ArticulatedCharacter {
   zzzGroup?: THREE.Group;
   ramenBowl?: THREE.Group;
   dollyCart?: THREE.Group;
+  comedianBeacon?: THREE.Mesh;
 }
 
 const SKIN_TONES = [0xe8b896, 0xdeb08c, 0xd4a17d, 0xf0c7a8];
@@ -502,8 +507,8 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
   root.add(shadow);
 
   const skinMat = makeSkinMat(0xebb894);
-  const jacketMat = makeFabricMat(0x181e2c, textures, { roughness: 0.68, sheen: 0.55 });
-  const trimMat = makeFabricMat(0x38bdf8, textures, { roughness: 0.45, sheen: 0.7 });
+  const jacketMat = makeFabricMat(0x090b0f, textures, { roughness: 0.78, sheen: 0.35 });
+  const trimMat = makeFabricMat(0x1e232b, textures, { roughness: 0.65, sheen: 0.3 });
   const shirtBackMat = makeFabricMat(0xffffff, textures, {
     map: textures.pigeonShirt,
     roughness: 0.85,
@@ -512,8 +517,9 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
     map: textures.camoShorts,
     roughness: 0.82,
   });
-  const shoeUpperMat = makeFabricMat(0xdc2626, textures, { roughness: 0.42, sheen: 0.45 });
-  const soleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.36 });
+  const shoeUpperMat = makeFabricMat(0xdc2626, textures, { roughness: 0.4, sheen: 0.45 });
+  const soleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.34 });
+  const outsoleMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.58 });
   const sockMat = makeFabricMat(0xf8fafc, textures, { roughness: 0.72 });
   const boxerMat = makeFabricMat(0xf8fafc, textures, { roughness: 0.72, sheen: 0.45 });
   const heartRedMat = makeFabricMat(0xef4444, textures, { roughness: 0.45, sheen: 0.7 });
@@ -565,14 +571,18 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
   const collarTrim = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.025, 8, 18), trimMat);
   collarTrim.rotation.x = Math.PI / 2;
   collarTrim.position.y = 1.49;
+  const hoodDraped = new THREE.Mesh(createRoundedBoxGeo(0.32, 0.16, 0.22, 0.06, 0.025), jacketMat);
+  hoodDraped.position.set(0, 1.44, -0.17);
+  hoodDraped.rotation.x = 0.42;
+  hoodDraped.castShadow = true;
   const waistRib = new THREE.Mesh(new THREE.CylinderGeometry(0.328, 0.318, 0.08, 16), trimMat);
   waistRib.scale.set(1, 1, 0.63);
   waistRib.position.y = 0.77;
-  // Crisp Pigeon graphic back panel (-Z faces chase camera when running -Z!)
+  // Crisp JUMP streetwear back panel (-Z faces chase camera when running -Z!)
   const backPrint = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.48), shirtBackMat);
   backPrint.rotation.y = Math.PI;
-  backPrint.position.set(0, 1.13, -0.252);
-  jacketGroup.add(jacketShell, collarTrim, waistRib, backPrint);
+  backPrint.position.set(0, 1.13, -0.254);
+  jacketGroup.add(jacketShell, collarTrim, hoodDraped, waistRib, backPrint);
   rig.add(jacketGroup);
 
   // --- DETACHABLE CARGO SHORTS LAYER ---
@@ -619,7 +629,7 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
   head.add(wildHairGroup);
 
   const capGroup = new THREE.Group();
-  const capMat = makeFabricMat(0x0f172a, textures, { roughness: 0.78 });
+  const capMat = makeFabricMat(0xf4f6f9, textures, { roughness: 0.72 });
   const capDome = new THREE.Mesh(
     new THREE.SphereGeometry(0.228, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
     capMat
@@ -638,11 +648,14 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
   capBrim.rotation.x = 0.12;
   capGroup.add(capBrim);
 
+  const capPyramidMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.55 });
   const capBadge = new THREE.Mesh(
-    createRoundedBoxGeo(0.1, 0.055, 0.025, 0.015, 0.005),
-    trimMat
+    new THREE.ConeGeometry(0.056, 0.085, 4),
+    capPyramidMat
   );
-  capBadge.position.set(0, 0.13, -0.22);
+  capBadge.rotation.y = Math.PI / 4;
+  capBadge.scale.set(1, 1, 0.35);
+  capBadge.position.set(0, 0.145, -0.218);
   capGroup.add(capBadge);
   head.add(capGroup);
   rig.add(head);
@@ -650,49 +663,60 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
   const armSleeves: THREE.Group[] = [];
   const makeArm = (side: number, hasWatch: boolean) => {
     const armPivot = new THREE.Group();
-    armPivot.position.set(side * 0.43, 1.41, 0);
+    armPivot.position.set(side * 0.34, 1.38, 0);
 
     // Permanent bare upper arm underneath sleeve
-    const bareUpperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.2, 6, 10), skinMat);
+    const bareUpperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.17, 6, 10), skinMat);
     bareUpperArm.position.y = -0.11;
-    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.28, 6, 12), skinMat);
-    forearm.position.y = -0.35;
-    forearm.castShadow = true;
 
     const sleeveWrap = new THREE.Group();
-    const shoulderBall = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 10), jacketMat);
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.105, 0.24, 12), jacketMat);
-    sleeve.position.y = -0.11;
-    sleeveWrap.add(shoulderBall, sleeve);
+    const shoulderBlend = new THREE.Mesh(new THREE.SphereGeometry(0.092, 12, 10), jacketMat);
+    shoulderBlend.scale.set(0.95, 0.85, 0.95);
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.088, 0.21, 12), jacketMat);
+    sleeve.position.y = -0.105;
+    sleeve.castShadow = true;
+    const sleeveCuff = new THREE.Mesh(new THREE.TorusGeometry(0.089, 0.015, 8, 14), jacketMat);
+    sleeveCuff.rotation.x = Math.PI / 2;
+    sleeveCuff.position.y = -0.2;
+    sleeveWrap.add(shoulderBlend, sleeve, sleeveCuff);
     armSleeves.push(sleeveWrap);
 
+    // Articulated Elbow Pivot for authentic athletic arm pump
+    const elbowPivot = new THREE.Group();
+    elbowPivot.position.y = -0.22;
+    const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.071, 10, 8), skinMat);
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.2, 6, 12), skinMat);
+    forearm.position.y = -0.11;
+    forearm.castShadow = true;
+
     // Realistic sculpted palm + thumb
-    const hand = new THREE.Mesh(createRoundedBoxGeo(0.085, 0.11, 0.065, 0.03, 0.014), skinMat);
-    hand.position.y = -0.55;
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.04, 4, 6), skinMat);
-    thumb.position.set(-side * 0.045, -0.53, 0.035);
+    const hand = new THREE.Mesh(createRoundedBoxGeo(0.078, 0.105, 0.062, 0.028, 0.012), skinMat);
+    hand.position.y = -0.26;
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.036, 4, 6), skinMat);
+    thumb.position.set(-side * 0.042, -0.245, 0.032);
     thumb.rotation.z = side * 0.55;
-    armPivot.add(bareUpperArm, sleeveWrap, forearm, hand, thumb);
+    elbowPivot.add(elbowCap, forearm, hand, thumb);
 
     if (hasWatch) {
       const watchStrap = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.095, 0.095, 0.045, 14),
+        new THREE.CylinderGeometry(0.082, 0.082, 0.04, 14),
         makeChromeMat(0x1e293b, textures)
       );
-      watchStrap.position.y = -0.45;
+      watchStrap.position.y = -0.19;
       const watchFace = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.038, 0.038, 0.02, 12),
+        new THREE.CylinderGeometry(0.035, 0.035, 0.018, 12),
         makeEmissiveMat(0x0f172a, 0x38bdf8, 0.45, 0.1, 0.8)
       );
       watchFace.rotation.z = Math.PI / 2;
-      watchFace.position.set(side * 0.085, -0.45, 0);
-      armPivot.add(watchStrap, watchFace);
+      watchFace.position.set(side * 0.076, -0.19, 0);
+      elbowPivot.add(watchStrap, watchFace);
     }
+    armPivot.add(bareUpperArm, sleeveWrap, elbowPivot);
     rig.add(armPivot);
-    return armPivot;
+    return { pivot: armPivot, elbow: elbowPivot };
   };
-  const leftArm = makeArm(-1, true);
-  const rightArm = makeArm(1, false);
+  const leftArmObj = makeArm(-1, true);
+  const rightArmObj = makeArm(1, false);
 
   const legShortsWraps: THREE.Group[] = [];
   const makeLeg = (side: number) => {
@@ -700,48 +724,66 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
     legPivot.position.set(side * 0.19, 0.62, 0);
 
     // Bare skin thigh underneath shorts + white boxer leg cuff
-    const bareThigh = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.095, 0.3, 12), skinMat);
-    bareThigh.position.y = -0.14;
-    const boxerLegCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.116, 0.12, 12), boxerMat);
+    const bareThigh = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.088, 0.28, 12), skinMat);
+    bareThigh.position.y = -0.13;
+    const boxerLegCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.112, 0.12, 12), boxerMat);
     boxerLegCuff.position.y = -0.06;
 
     const shortsThighWrap = new THREE.Group();
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.122, 0.3, 12), shortsMat);
-    thigh.position.y = -0.14;
-    shortsThighWrap.add(thigh);
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.138, 0.12, 0.28, 12), shortsMat);
+    thigh.position.y = -0.13;
+    thigh.castShadow = true;
+    const cargoPocket = new THREE.Mesh(
+      createRoundedBoxGeo(0.045, 0.14, 0.14, 0.018, 0.006),
+      shortsMat
+    );
+    cargoPocket.position.set(side * 0.125, -0.15, 0);
+    shortsThighWrap.add(thigh, cargoPocket);
     legShortsWraps.push(shortsThighWrap);
 
-    const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.072, 0.22, 12), skinMat);
-    calf.position.y = -0.37;
+    // Articulated Knee Pivot for authentic sprinting knee bend & trailing heel lift
+    const kneePivot = new THREE.Group();
+    kneePivot.position.y = -0.26;
+    const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.084, 10, 8), skinMat);
+    const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.068, 0.2, 12), skinMat);
+    calf.position.y = -0.11;
+    calf.castShadow = true;
 
     // Crisp white crew socks visible above red/white sneakers
-    const crewSock = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.084, 0.13, 12), sockMat);
-    crewSock.position.y = -0.49;
+    const crewSock = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.08, 0.12, 12), sockMat);
+    crewSock.position.y = -0.23;
 
-    // Vivid red running sneaker with white collar/tongue accent & crisp white midsole
-    const shoeUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.086, 0.155, 6, 10), shoeUpperMat);
+    // Multi-part athletic red sneaker with white midsole, dark outsole & collar accent
+    const shoeUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.084, 0.15, 6, 10), shoeUpperMat);
     shoeUpper.rotation.x = Math.PI / 2;
-    shoeUpper.position.set(0, -0.545, 0.055);
+    shoeUpper.position.set(0, -0.285, 0.055);
     shoeUpper.castShadow = true;
 
     const midsole = new THREE.Mesh(
-      createRoundedBoxGeo(0.198, 0.056, 0.335, 0.04, 0.015),
+      createRoundedBoxGeo(0.194, 0.048, 0.33, 0.04, 0.014),
       soleMat
     );
-    midsole.position.set(0, -0.602, 0.048);
+    midsole.position.set(0, -0.336, 0.048);
+
+    const outsole = new THREE.Mesh(
+      createRoundedBoxGeo(0.198, 0.018, 0.336, 0.03, 0.006),
+      outsoleMat
+    );
+    outsole.position.set(0, -0.362, 0.048);
 
     const collarAccent = new THREE.Mesh(
-      createRoundedBoxGeo(0.145, 0.068, 0.07, 0.025, 0.008),
+      createRoundedBoxGeo(0.14, 0.065, 0.068, 0.024, 0.008),
       soleMat
     );
-    collarAccent.position.set(0, -0.51, -0.075);
+    collarAccent.position.set(0, -0.25, -0.075);
 
-    legPivot.add(bareThigh, boxerLegCuff, shortsThighWrap, calf, crewSock, shoeUpper, midsole, collarAccent);
+    kneePivot.add(kneeCap, calf, crewSock, shoeUpper, midsole, outsole, collarAccent);
+    legPivot.add(bareThigh, boxerLegCuff, shortsThighWrap, kneePivot);
     rig.add(legPivot);
-    return legPivot;
+    return { pivot: legPivot, knee: kneePivot };
   };
-  const leftLeg = makeLeg(-1);
-  const rightLeg = makeLeg(1);
+  const leftLegObj = makeLeg(-1);
+  const rightLegObj = makeLeg(1);
 
   const capControllerGroup = new THREE.Group();
   let _capVisible = true;
@@ -781,10 +823,14 @@ export function buildPlayerModel(textures: StationTextureSet): ArticulatedCharac
     rig,
     head,
     torso,
-    leftArm,
-    rightArm,
-    leftLeg,
-    rightLeg,
+    leftArm: leftArmObj.pivot,
+    rightArm: rightArmObj.pivot,
+    leftElbow: leftArmObj.elbow,
+    rightElbow: rightArmObj.elbow,
+    leftLeg: leftLegObj.pivot,
+    rightLeg: rightLegObj.pivot,
+    leftKnee: leftLegObj.knee,
+    rightKnee: rightLegObj.knee,
     stage1Clothes: {
       cap: capControllerGroup,
       jacket: jacketControllerGroup,
@@ -2504,6 +2550,12 @@ export function buildNpcModel(
   } else if (archetype === 'chikan_otoko') {
     ringColor = 0xe879f9;
     ringOpacity = 0.68;
+  } else if (archetype === 'comedian') {
+    ringColor = 0x22d3ee;
+    ringOpacity = 0.72;
+  } else if (archetype === 'angry_commuter') {
+    ringColor = 0xf97316;
+    ringOpacity = 0.56;
   } else if (profile.category === 'bonus') {
     ringColor = 0xfbbf24;
     ringOpacity = 0.42;
@@ -2591,6 +2643,18 @@ export function buildNpcModel(
     case 'chikan_otoko':
       torsoColor = 0xa68a64;
       legColor = 0x1e293b;
+      break;
+    case 'angry_commuter':
+      torsoColor = 0x2e1f27;
+      legColor = 0x1f2430;
+      hairColor = 0x3b1d1a;
+      scaleFactor = 1.05;
+      break;
+    case 'comedian':
+      torsoColor = [0xd946ef, 0xeab308, 0x06b6d4][variantIndex % 3];
+      legColor = 0x1e1b4b;
+      hairColor = 0x18181b;
+      scaleFactor = 1.0;
       break;
   }
 
@@ -2703,7 +2767,9 @@ export function buildNpcModel(
     archetype === 'salaryman' ||
     archetype === 'sleeping_salaryman' ||
     archetype === 'security_guard' ||
-    archetype === 'station_staff'
+    archetype === 'station_staff' ||
+    archetype === 'angry_commuter' ||
+    archetype === 'comedian'
   ) {
     const shirt = new THREE.Mesh(
       createRoundedBoxGeo(0.16, 0.38, 0.05, 0.03, 0.01),
@@ -2717,15 +2783,28 @@ export function buildNpcModel(
           ? 0x0f172a
           : archetype === 'station_staff'
             ? 0x10b981
-            : archetype === 'sleeping_salaryman'
+            : archetype === 'sleeping_salaryman' || archetype === 'angry_commuter'
               ? 0xdc2626
-              : 0x1d4ed8,
+              : archetype === 'comedian'
+                ? 0xf43f5e
+                : 0x1d4ed8,
         textures,
         { roughness: 0.32, sheen: 0.85 }
       )
     );
     tie.position.set(0, 1.19, 0.195);
     if (archetype === 'sleeping_salaryman') tie.rotation.z = 0.35;
+    if (archetype === 'comedian') {
+      // Oversized slapstick polka-dot bow tie accent
+      const bowMat = makeEmissiveMat(0xfacc15, 0xf59e0b, 0.35, 0.25, 0.2);
+      const bowL = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.14, 6), bowMat);
+      bowL.rotation.z = Math.PI / 2;
+      bowL.position.set(-0.075, 1.37, 0.2);
+      const bowR = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.14, 6), bowMat);
+      bowR.rotation.z = -Math.PI / 2;
+      bowR.position.set(0.075, 1.37, 0.2);
+      upperBody.add(bowL, bowR);
+    }
 
     const lapelL = new THREE.Mesh(createLapelGeo(-1), torsoMat);
     lapelL.position.set(-0.075, 1.24, 0.18);
@@ -2740,6 +2819,17 @@ export function buildNpcModel(
       );
       sash.position.set(0, 1.38, 0);
       upperBody.add(sash);
+    }
+    if (archetype === 'angry_commuter') {
+      // Aggressive crimson shoulder pads & sweatband vibe
+      [-1, 1].forEach((side) => {
+        const pad = new THREE.Mesh(
+          createRoundedBoxGeo(0.16, 0.09, 0.26, 0.03, 0.01),
+          makeFabricMat(0x991b1b, textures, { roughness: 0.48 })
+        );
+        pad.position.set(side * 0.31, 1.41, 0);
+        upperBody.add(pad);
+      });
     }
   }
 
@@ -2826,15 +2916,20 @@ export function buildNpcModel(
     sunglasses:
       archetype === 'headphone_guy' ||
       archetype === 'tourist' ||
-      archetype === 'chikan_otoko',
+      archetype === 'chikan_otoko' ||
+      archetype === 'comedian',
     glasses:
       archetype === 'salaryman' ||
       archetype === 'security_guard' ||
       archetype === 'elderly_woman',
     blush: archetype === 'schoolgirl',
-    browsAngry: archetype === 'security_guard' || archetype === 'sumo' || archetype === 'ninja',
+    browsAngry:
+      archetype === 'security_guard' ||
+      archetype === 'sumo' ||
+      archetype === 'ninja' ||
+      archetype === 'angry_commuter',
     sleeping: archetype === 'sleeping_salaryman',
-    surprisedMouth: archetype === 'ramen_customer',
+    surprisedMouth: archetype === 'ramen_customer' || archetype === 'comedian',
   });
 
   // Realistic Hair / Caps / Ninja Hood
@@ -2906,10 +3001,31 @@ export function buildNpcModel(
     createRealisticHair(head, hairColor, 'bob');
   } else if (archetype === 'elderly_woman') {
     createRealisticHair(head, hairColor, 'bun');
-  } else if (archetype === 'headphone_guy' || archetype === 'tourist') {
+  } else if (archetype === 'headphone_guy' || archetype === 'tourist' || archetype === 'angry_commuter') {
     createRealisticHair(head, hairColor, 'textured');
   } else {
     createRealisticHair(head, hairColor, 'parted');
+  }
+
+  let comedianBeacon: THREE.Mesh | undefined;
+  if (archetype === 'comedian') {
+    // Quirky bright bowler hat + spinning golden comedy star beacon
+    const hatMat = makeFabricMat(0x7c3aed, textures, { roughness: 0.45, sheen: 0.7 });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.32, 0.025, 20), hatMat);
+    brim.position.y = 0.13;
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.16, 18), hatMat);
+    crown.position.y = 0.21;
+    const goldBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.198, 0.198, 0.04, 18),
+      makeEmissiveMat(0xfacc15, 0xf59e0b, 0.85, 0.2, 0.3)
+    );
+    goldBand.position.y = 0.16;
+    comedianBeacon = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.145, 0),
+      makeEmissiveMat(0x22d3ee, 0xfacc15, 1.45, 0.15, 0.5)
+    );
+    comedianBeacon.position.set(0, 0.54, 0);
+    head.add(brim, crown, goldBand, comedianBeacon);
   }
 
   // Chikan Otoko: Fedora + Mustache + Sleek Gold Target Halo + Otaku Escalation Heart/Camera Aura
@@ -2997,17 +3113,26 @@ export function buildNpcModel(
   // Attach head directly on rig so Samurai katana splits head, torso & legs into 3 separate pieces!
   rig.add(head);
 
-  // Articulated Arms + Realistic Hands
-  const armSpread = isSumo ? 0.57 : 0.35;
+  // Articulated Arms + Elbows + Realistic Hands
+  const armSpread = isSumo ? 0.57 : 0.34;
   const makeArm = (side: number) => {
     const armPivot = new THREE.Group();
     armPivot.position.set(side * armSpread, 1.38, 0);
-    const sleeve = new THREE.Mesh(
-      new THREE.CapsuleGeometry(isSumo ? 0.115 : 0.072, 0.38, 6, 10),
+    const upperSleeve = new THREE.Mesh(
+      new THREE.CapsuleGeometry(isSumo ? 0.112 : 0.068, 0.18, 6, 10),
       isSumo ? skinMat : torsoMat
     );
-    sleeve.position.y = -0.22;
-    sleeve.castShadow = true;
+    upperSleeve.position.y = -0.11;
+    upperSleeve.castShadow = true;
+
+    const elbowPivot = new THREE.Group();
+    elbowPivot.position.y = -0.23;
+    const forearm = new THREE.Mesh(
+      new THREE.CapsuleGeometry(isSumo ? 0.1 : 0.06, 0.18, 6, 10),
+      isSumo ? skinMat : torsoMat
+    );
+    forearm.position.y = -0.11;
+    forearm.castShadow = true;
 
     const handMat =
       archetype === 'security_guard' || archetype === 'station_staff'
@@ -3015,60 +3140,119 @@ export function buildNpcModel(
         : archetype === 'ninja'
           ? makeFabricMat(0x0f172a, textures)
           : skinMat;
-    const hand = new THREE.Mesh(createRoundedBoxGeo(0.075, 0.1, 0.055, 0.025, 0.01), handMat);
-    hand.position.y = -0.49;
-    armPivot.add(sleeve, hand);
+    const hand = new THREE.Mesh(createRoundedBoxGeo(0.072, 0.095, 0.055, 0.025, 0.01), handMat);
+    hand.position.y = -0.25;
+    elbowPivot.add(forearm, hand);
+    armPivot.add(upperSleeve, elbowPivot);
     upperBody.add(armPivot);
-    return armPivot;
+    return { pivot: armPivot, elbow: elbowPivot };
   };
-  const leftArm = makeArm(-1);
-  const rightArm = makeArm(1);
+  const leftArmObj = makeArm(-1);
+  const rightArmObj = makeArm(1);
+  const leftArm = leftArmObj.pivot;
+  const rightArm = rightArmObj.pivot;
+  const leftElbow = leftArmObj.elbow;
+  const rightElbow = rightArmObj.elbow;
 
-  // Articulated Legs + Contoured Shoes
+  // Articulated Legs + Knees + Multi-part Shoes
   const legSpread = isSumo ? 0.26 : 0.145;
+  const npcSoleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.42 });
   const makeLeg = (side: number) => {
     const legPivot = new THREE.Group();
     legPivot.position.set(side * legSpread, 0.68, 0);
-    const leg = new THREE.Mesh(
-      new THREE.CylinderGeometry(isSumo ? 0.14 : 0.088, isSumo ? 0.125 : 0.074, 0.56, 12),
+    const thigh = new THREE.Mesh(
+      new THREE.CylinderGeometry(isSumo ? 0.14 : 0.088, isSumo ? 0.128 : 0.078, 0.28, 12),
       legMat
     );
-    leg.position.y = -0.28;
-    leg.castShadow = true;
+    thigh.position.y = -0.14;
+    thigh.castShadow = true;
+
+    const kneePivot = new THREE.Group();
+    kneePivot.position.y = -0.28;
+    const calf = new THREE.Mesh(
+      new THREE.CylinderGeometry(isSumo ? 0.128 : 0.076, isSumo ? 0.115 : 0.064, 0.28, 12),
+      legMat
+    );
+    calf.position.y = -0.14;
+    calf.castShadow = true;
+
     const shoe = new THREE.Mesh(
       new THREE.CapsuleGeometry(isSumo ? 0.09 : 0.07, 0.12, 6, 10),
       isSumo ? skinMat : shoeMat
     );
     shoe.rotation.x = Math.PI / 2;
-    shoe.position.set(0, -0.6, 0.045);
-    legPivot.add(leg, shoe);
-    lowerBody.add(legPivot);
-    return legPivot;
-  };
-  const leftLeg = makeLeg(-1);
-  const rightLeg = makeLeg(1);
+    shoe.position.set(0, -0.315, 0.045);
+    kneePivot.add(calf, shoe);
 
-  // Realistic Props
+    if (!isSumo) {
+      const sole = new THREE.Mesh(
+        createRoundedBoxGeo(0.145, 0.032, 0.24, 0.03, 0.01),
+        npcSoleMat
+      );
+      sole.position.set(0, -0.345, 0.045);
+      kneePivot.add(sole);
+    }
+
+    legPivot.add(thigh, kneePivot);
+    lowerBody.add(legPivot);
+    return { pivot: legPivot, knee: kneePivot };
+  };
+  const leftLegObj = makeLeg(-1);
+  const rightLegObj = makeLeg(1);
+  const leftLeg = leftLegObj.pivot;
+  const rightLeg = rightLegObj.pivot;
+  const leftKnee = leftLegObj.knee;
+  const rightKnee = rightLegObj.knee;
+
+  // Commuter backpacks for rich depth silhouettes when viewed from behind
+  if (archetype === 'headphone_guy' || archetype === 'tourist') {
+    const packColor = archetype === 'headphone_guy' ? 0x111827 : 0x1e293b;
+    const pack = new THREE.Mesh(
+      createRoundedBoxGeo(0.36, 0.44, 0.18, 0.055, 0.02),
+      makeFabricMat(packColor, textures, { roughness: 0.72 })
+    );
+    pack.position.set(0, 1.15, -0.23);
+    pack.castShadow = true;
+    const packPocket = new THREE.Mesh(
+      createRoundedBoxGeo(0.28, 0.2, 0.08, 0.035, 0.012),
+      makeFabricMat(0x0f172a, textures, { roughness: 0.78 })
+    );
+    packPocket.position.set(0, 1.04, -0.31);
+    upperBody.add(pack, packPocket);
+  }
+
+  // Realistic Props (attached to elbow forearms where held so bending stays realistic)
   let prop: THREE.Group | undefined;
   let policeBlaster: THREE.Group | undefined;
   let ramenBowl: THREE.Group | undefined;
   let dollyCart: THREE.Group | undefined;
 
-  if (archetype === 'salaryman' || archetype === 'sleeping_salaryman') {
+  if (
+    archetype === 'salaryman' ||
+    archetype === 'sleeping_salaryman' ||
+    archetype === 'angry_commuter' ||
+    archetype === 'comedian'
+  ) {
     prop = new THREE.Group();
+    const caseColor =
+      archetype === 'comedian'
+        ? 0xca8a04
+        : archetype === 'angry_commuter'
+          ? 0x450a0a
+          : 0x271911;
     const caseMesh = new THREE.Mesh(
       createRoundedBoxGeo(0.105, 0.33, 0.45, 0.035, 0.014),
-      makeLeatherMat(0x271911, 0.25)
+      makeLeatherMat(caseColor, 0.25)
     );
     caseMesh.castShadow = true;
     const clasp = new THREE.Mesh(
       createRoundedBoxGeo(0.115, 0.04, 0.1, 0.01, 0.004),
-      makeChromeMat(0xe2e8f0, textures)
+      makeChromeMat(archetype === 'comedian' ? 0xfef08a : 0xe2e8f0, textures)
     );
     clasp.position.y = 0.14;
     prop.add(caseMesh, clasp);
-    prop.position.set(0, -0.64, 0.06);
-    rightArm.add(prop);
+    prop.position.set(0, -0.4, 0.06);
+    rightElbow.add(prop);
   } else if (archetype === 'headphone_guy') {
     prop = new THREE.Group();
     const phone = new THREE.Mesh(
@@ -3076,9 +3260,9 @@ export function buildNpcModel(
       makeEmissiveMat(0x0f172a, 0x38bdf8, 1.35, 0.08, 0.5)
     );
     prop.add(phone);
-    prop.position.set(0, -0.52, 0.12);
+    prop.position.set(0, -0.28, 0.12);
     prop.rotation.x = -0.65;
-    rightArm.add(prop);
+    rightElbow.add(prop);
   } else if (archetype === 'tourist') {
     prop = new THREE.Group();
     const suitcase = new THREE.Mesh(
@@ -3105,16 +3289,16 @@ export function buildNpcModel(
       new THREE.CylinderGeometry(0.022, 0.018, 0.82, 10),
       makeLeatherMat(0x5c2d0c, 0.35)
     );
-    caneShaft.position.set(0, -0.55, 0.16);
+    caneShaft.position.set(0, -0.31, 0.16);
     caneShaft.rotation.x = 0.2;
     const caneHook = new THREE.Mesh(
       new THREE.TorusGeometry(0.048, 0.018, 6, 12, Math.PI),
       makeLeatherMat(0x5c2d0c, 0.35)
     );
-    caneHook.position.set(0, -0.15, 0.2);
+    caneHook.position.set(0, 0.09, 0.2);
     caneHook.rotation.y = Math.PI / 2;
     prop.add(caneShaft, caneHook);
-    rightArm.add(prop);
+    rightElbow.add(prop);
   } else if (archetype === 'schoolgirl') {
     prop = new THREE.Group();
     const bag = new THREE.Mesh(
@@ -3141,19 +3325,19 @@ export function buildNpcModel(
     );
     radioGlow.position.set(0.14, 0.08, 0);
     prop.add(clipboard, sheet, radioGlow);
-    prop.position.set(0, -0.5, 0.14);
+    prop.position.set(0, -0.26, 0.14);
     prop.rotation.x = -0.75;
-    rightArm.add(prop);
+    rightElbow.add(prop);
   } else if (archetype === 'security_guard') {
     prop = new THREE.Group();
     const baton = new THREE.Mesh(
       new THREE.CapsuleGeometry(0.028, 0.46, 6, 10),
       makeEmissiveMat(0xef4444, 0xff2d20, 1.55, 0.15, 0.1)
     );
-    baton.position.set(0, -0.52, 0.22);
+    baton.position.set(0, -0.28, 0.22);
     baton.rotation.x = Math.PI / 2.4;
     prop.add(baton);
-    rightArm.add(prop);
+    rightElbow.add(prop);
 
     // Stage 3 Koban Blaster Pistol in left hand
     policeBlaster = new THREE.Group();
@@ -3174,9 +3358,9 @@ export function buildNpcModel(
     muzzleGlow.rotation.x = Math.PI / 2;
     muzzleGlow.position.set(0, 0.04, 0.23);
     policeBlaster.add(grip, barrel, muzzleGlow);
-    policeBlaster.position.set(0, -0.5, 0.08);
+    policeBlaster.position.set(0, -0.26, 0.08);
     policeBlaster.visible = false;
-    leftArm.add(policeBlaster);
+    leftElbow.add(policeBlaster);
   } else if (archetype === 'ramen_customer') {
     ramenBowl = new THREE.Group();
     const bowlMat = new THREE.MeshPhysicalMaterial({
@@ -3257,8 +3441,12 @@ export function buildNpcModel(
     torso,
     leftArm,
     rightArm,
+    leftElbow,
+    rightElbow,
     leftLeg,
     rightLeg,
+    leftKnee,
+    rightKnee,
     upperBody,
     lowerBody,
     sliceCapTop,
@@ -3272,5 +3460,6 @@ export function buildNpcModel(
     zzzGroup,
     ramenBowl,
     dollyCart,
+    comedianBeacon,
   };
 }

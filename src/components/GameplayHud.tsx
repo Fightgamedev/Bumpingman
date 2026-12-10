@@ -434,12 +434,17 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
 
             <div className="mt-0.5 flex items-center gap-2">
               <span
+                key={hud.levelId === 'tokyo-station' ? `c-${hud.combo}` : undefined}
                 className={`font-arcade italic text-base sm:text-xl leading-none arcade-stroke-sm tabular-nums whitespace-nowrap ${
-                  hud.combo >= 5
-                    ? 'text-yellow-300'
-                    : hud.combo > 1
-                      ? 'text-fuchsia-300'
-                      : 'text-white'
+                  hud.levelId === 'tokyo-station' && hud.combo >= 8
+                    ? 'animate-combo-tier-pop text-yellow-300 drop-shadow-[0_0_10px_rgba(244,114,182,0.85)]'
+                    : hud.levelId === 'tokyo-station' && hud.combo >= 3
+                      ? 'animate-combo-tier-pop text-cyan-300 drop-shadow-[0_0_8px_rgba(56,189,248,0.8)]'
+                      : hud.combo >= 5
+                        ? 'text-yellow-300'
+                        : hud.combo > 1
+                          ? 'text-fuchsia-300'
+                          : 'text-white'
                 }`}
               >
                 {hud.combo > 0 ? `${hud.combo} HIT · X${hud.multiplier}` : 'X1'}
@@ -474,7 +479,13 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
             {hud.combo > 0 && (
               <div className="mt-1 h-1 w-24 sm:w-32 overflow-hidden rounded-full bg-slate-950/80">
                 <div
-                  className="h-full bg-gradient-to-r from-fuchsia-400 to-yellow-300 transition-all duration-75"
+                  className={`h-full transition-all duration-75 ${
+                    hud.levelId === 'tokyo-station' && hud.combo >= 8
+                      ? 'bg-gradient-to-r from-pink-500 via-yellow-300 to-cyan-300'
+                      : hud.levelId === 'tokyo-station' && hud.combo >= 3
+                        ? 'bg-gradient-to-r from-cyan-400 via-sky-300 to-yellow-300'
+                        : 'bg-gradient-to-r from-fuchsia-400 to-yellow-300'
+                  }`}
                   style={{ width: `${Math.round(hud.comboTimerRatio * 100)}%` }}
                 />
               </div>
@@ -621,6 +632,11 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
       {priorityAlert && !hud.isStageIntro && (
         <div className="mt-1.5 flex justify-center px-3">
           <div
+            key={
+              hud.levelId === 'tokyo-station' && priorityAlert.tone === 'milestone'
+                ? priorityAlert.text
+                : undefined
+            }
             className={`inline-flex max-w-[92vw] items-center gap-1.5 rounded-lg border px-3 py-1 font-hud text-[11px] sm:text-xs font-extrabold uppercase tracking-wider shadow ${
               priorityAlert.tone === 'critical'
                 ? 'border-red-400/80 bg-red-950/90 text-yellow-200'
@@ -630,7 +646,9 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
                     ? 'border-amber-400/80 bg-amber-950/90 text-amber-100'
                     : priorityAlert.tone === 'sprint'
                       ? 'border-rose-400/80 bg-rose-950/90 text-yellow-200'
-                      : 'border-yellow-300/80 bg-slate-950/88 text-yellow-300'
+                      : hud.levelId === 'tokyo-station'
+                        ? 'animate-combo-tier-pop border-yellow-300 bg-gradient-to-r from-slate-950/95 via-fuchsia-950/90 to-slate-950/95 text-yellow-300 shadow-[0_0_16px_rgba(250,204,21,0.45)]'
+                        : 'border-yellow-300/80 bg-slate-950/88 text-yellow-300'
             }`}
           >
             {(priorityAlert.tone === 'critical' || priorityAlert.tone === 'warn') && (
@@ -777,23 +795,46 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
 
       {/* Capped Compact Floating Score Popups (max 3) */}
       {visiblePopups.map((p) => {
-        const colorClass =
-          p.variant === 'sumo' || p.variant === 'perfect'
-            ? 'text-yellow-300 text-2xl sm:text-3xl'
-            : p.variant === 'dodge'
-              ? 'text-emerald-300 text-lg sm:text-xl'
-              : p.variant === 'danger' || p.variant === 'warning'
-                ? 'text-red-400 text-xl sm:text-2xl'
-                : 'text-amber-300 text-xl sm:text-2xl';
+        const isChain = p.emphasis === 'chain';
+        const isLarge = p.emphasis === 'large';
+        const isMedium = p.emphasis === 'medium';
+        const animClass =
+          isChain || isLarge ? 'animate-pop-score-heavy' : 'animate-pop-score';
+        const colorClass = isChain
+          ? 'text-cyan-300 text-2xl sm:text-3xl drop-shadow-[0_0_10px_rgba(56,189,248,0.85)]'
+          : isLarge
+            ? 'text-yellow-300 text-3xl sm:text-4xl drop-shadow-[0_0_10px_rgba(250,204,21,0.8)]'
+            : p.variant === 'sumo' || p.variant === 'perfect'
+              ? 'text-yellow-300 text-2xl sm:text-3xl'
+              : p.variant === 'dodge'
+                ? 'text-emerald-300 text-lg sm:text-xl'
+                : p.variant === 'danger' || p.variant === 'warning'
+                  ? 'text-red-400 text-xl sm:text-2xl'
+                  : isMedium
+                    ? 'text-amber-300 text-2xl sm:text-3xl'
+                    : 'text-amber-300 text-xl sm:text-2xl';
         return (
           <div
             key={p.id}
             style={{ left: p.x, top: p.y - 16 }}
-            className="animate-pop-score pointer-events-none absolute flex flex-col items-center whitespace-nowrap"
+            className={`${animClass} pointer-events-none absolute flex flex-col items-center whitespace-nowrap`}
           >
             <span className={`font-arcade arcade-stroke-sm ${colorClass}`}>
               {p.text}
             </span>
+            {p.emphasis && p.subtext && (
+              <span
+                className={`-mt-0.5 font-hud text-[10px] sm:text-xs font-black uppercase tracking-wider arcade-stroke-sm ${
+                  isChain
+                    ? 'text-fuchsia-300'
+                    : isLarge
+                      ? 'text-amber-200'
+                      : 'text-white/95'
+                }`}
+              >
+                {p.subtext}
+              </span>
+            )}
           </div>
         );
       })}

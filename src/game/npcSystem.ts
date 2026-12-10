@@ -3,6 +3,7 @@ import {
   DrunkGearPiece,
   GaijinGearPiece,
   NpcArchetype,
+  ResolvedQualityTier,
   SamuraiArmorPiece,
   Stage1ClothPiece,
   Stage2ClothPiece,
@@ -21,11 +22,18 @@ import {
 import { updateNpcAnimation } from './npcAnimation';
 import { DensitySnapshot, NPCDensityController } from './npcDensity';
 import {
+  ComedianGagVariant,
   EnemyProjectile,
   NPCPhysicsConfig,
   NpcStageRuleFlags,
   RunnerNpc,
 } from './npcTypes';
+import {
+  isStage1UpgradedNpcArchetype,
+  type NpcVisualQualityOptions,
+  preloadAllStage1NpcGltfs,
+  Stage1NpcVisualAdapter,
+} from './stage1NpcVisualAdapter';
 
 export type { DensitySnapshot, CrowdDensityTier } from './npcDensity';
 
@@ -47,6 +55,15 @@ interface DroppedProp {
   duration: number;
 }
 
+const COMEDIAN_GAGS: readonly ComedianGagVariant[] = [
+  'helicopter_spin',
+  'briefcase_explosion',
+  'exaggerated_stumble',
+  'dramatic_knees',
+  'combo_jackpot',
+  'backflip_recovery',
+];
+
 const POOL_RECIPE: [NpcArchetype, number][] = [
   ['salaryman', 7],
   ['headphone_guy', 5],
@@ -61,6 +78,8 @@ const POOL_RECIPE: [NpcArchetype, number][] = [
   ['station_staff', 5],
   ['security_guard', 3],
   ['delivery_worker', 3],
+  ['angry_commuter', 4],
+  ['comedian', 3],
 ];
 
 export class NpcManager {
@@ -73,6 +92,9 @@ export class NpcManager {
   private shockwaveAge = -1;
   private nextSpawnZ = -28;
   private hitTokenSeq = 1;
+  private comedianGagSeq = 0;
+  private qualityTier: ResolvedQualityTier = 'high';
+  private visualQuality: NpcVisualQualityOptions = { enableShadows: true, maxAnisotropy: 4 };
   private chainImpactCounts = new Map<number, number>();
 
   private ruleFlags: NpcStageRuleFlags = {
@@ -82,6 +104,7 @@ export class NpcManager {
     isSamuraiStage: false,
     isDrunkStage: false,
     isGaijinStage: false,
+    isStage1: false,
   };
   private indicatorsEnabled = true;
   private totalDistance = 520;
@@ -140,6 +163,7 @@ export class NpcManager {
   private clothTieGeo = new THREE.BoxGeometry(0.08, 0.36, 0.03);
   private clothGlassesGeo = new THREE.BoxGeometry(0.22, 0.07, 0.05);
   private clothSlateMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.72 });
+  private clothWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.72 });
   private clothShortsMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.8 });
   private clothBlackMat = new THREE.MeshStandardMaterial({ color: 0x0b0f19, roughness: 0.48 });
   private clothNavyMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.55 });
@@ -176,6 +200,7 @@ export class NpcManager {
 
   constructor(scene: THREE.Scene, textures: StationTextureSet) {
     this.scene = scene;
+    void preloadAllStage1NpcGltfs();
 
     let idSeq = 1;
     for (const [archetype, count] of POOL_RECIPE) {
@@ -189,15 +214,22 @@ export class NpcManager {
         model.root.visible = false;
         this.scene.add(model.root);
 
+        const stage1VisualAdapter = isStage1UpgradedNpcArchetype(archetype)
+          ? new Stage1NpcVisualAdapter(archetype, model, this.visualQuality, true)
+          : undefined;
+
         this.pool.push({
           id: idSeq++,
           archetype,
           category: injectedConfig.effectiveCategory,
           active: false,
           model,
+          stage1VisualAdapter,
           pos: new THREE.Vector3(0, 0, 50),
           baseX: 0,
           yaw: 0,
+          prevYaw: 0,
+          turnBank: 0,
           walkDirZ: 1,
           baseSpeed: injectedConfig.movementSpeed,
           walkPhase: Math.random() * Math.PI * 2,
@@ -205,10 +237,19 @@ export class NpcManager {
           aiState: 'patrol',
           state: 'walking',
           stateTimer: 0,
+          stateDuration: 0,
+          chaseElapsed: 0,
           attackCooldownTimer: 0,
           lungeTargetX: 0,
           panicDirX: 1,
           panicCooldown: 0,
+          recoveryImmunityTimer: 0,
+          lookAtPlayerWeight: 0,
+          comedianGag: 'helicopter_spin',
+          comedianGagTriggered: false,
+          hasScoredPlayerBump: false,
+          hasScoredChain: false,
+          lodAccum: 0,
           stats: injectedConfig,
           physicsController,
           knockVel: new THREE.Vector3(),
@@ -320,6 +361,17 @@ export class NpcManager {
     this.densityController.setQualityTierCap(cap);
   }
 
+  public setQualityTier(tier: ResolvedQualityTier): void {
+    this.qualityTier = tier;
+  }
+
+  public setVisualQualityOptions(options: NpcVisualQualityOptions): void {
+    this.visualQuality = { ...options };
+    for (const npc of this.pool) {
+      npc.stage1VisualAdapter?.applyQuality(this.visualQuality);
+    }
+  }
+
   public getDensitySnapshot(): DensitySnapshot {
     return this.densityController.getSnapshot();
   }
@@ -333,6 +385,7 @@ export class NpcManager {
       isSamuraiStage?: boolean;
       isDrunkStage?: boolean;
       isGaijinStage?: boolean;
+      isStage1?: boolean;
     }
   ): void {
     this.ruleFlags = {
@@ -342,12 +395,14 @@ export class NpcManager {
       isSamuraiStage: Boolean(options?.isSamuraiStage),
       isDrunkStage: Boolean(options?.isDrunkStage),
       isGaijinStage: Boolean(options?.isGaijinStage),
+      isStage1: Boolean(options?.isStage1),
     };
     this.totalDistance = totalDistance;
 
     for (const npc of this.pool) {
       const injectedConfig = createNpcPhysicsConfig(npc.archetype, this.ruleFlags);
       npc.physicsController.configure(injectedConfig, npc);
+      npc.stage1VisualAdapter?.setStage1Enabled(Boolean(this.ruleFlags.isStage1));
       if (npc.model.policeBlaster) {
         npc.model.policeBlaster.visible = this.ruleFlags.isSamuraiStage;
       }
@@ -361,6 +416,10 @@ export class NpcManager {
         mat.color.setHex(0xf97316);
       } else if (npc.archetype === 'chikan_otoko') {
         mat.color.setHex(0xe879f9);
+      } else if (npc.archetype === 'comedian') {
+        mat.color.setHex(0x22d3ee);
+      } else if (npc.archetype === 'angry_commuter') {
+        mat.color.setHex(0xf97316);
       } else if (npc.archetype === 'ninja') {
         mat.color.setHex(0x38bdf8);
       } else if (effCat === 'bonus') {
@@ -411,6 +470,7 @@ export class NpcManager {
     this.clearDroppedProps();
     this.clearProjectiles();
     this.chainImpactCounts.clear();
+    NPCPhysicsController.clearPairCooldowns();
     this.shockwaveAge = -1;
     this.shockwaveRing.visible = false;
 
@@ -420,7 +480,7 @@ export class NpcManager {
 
     this.nextSpawnZ = -28;
     while (this.nextSpawnZ > -84) {
-      this.spawnWaveAt(this.nextSpawnZ, 'entrance', 0, obstacles, 0, 1);
+      this.spawnWaveAt(this.nextSpawnZ, 'entrance', 0, obstacles, 0, 1, 36, 0);
       this.nextSpawnZ -= 10;
     }
   }
@@ -461,10 +521,21 @@ export class NpcManager {
     npc.aiState = 'patrol';
     npc.state = 'walking';
     npc.stateTimer = 0;
+    npc.stateDuration = 0;
+    npc.chaseElapsed = 0;
     npc.attackCooldownTimer = 0;
     npc.panicCooldown = 0;
+    npc.recoveryImmunityTimer = 0;
+    npc.lookAtPlayerWeight = 0;
+    npc.prevYaw = 0;
+    npc.turnBank = 0;
+    npc.comedianGagTriggered = false;
+    npc.hasScoredPlayerBump = false;
+    npc.hasScoredChain = false;
+    npc.lodAccum = 0;
     npc.projCooldown = 0.9 + Math.random() * 0.9;
     npc.shootPoseTimer = 0;
+    npc.knockVel.set(0, 0, 0);
     npc.knockVelY = 0;
     npc.rollRate = 0;
     npc.chainDepth = 0;
@@ -476,6 +547,7 @@ export class NpcManager {
     npc.speechLine = null;
     npc.speechIsBump = false;
     this.resetSliceState(npc);
+    npc.stage1VisualAdapter?.resetToPatrol();
     npc.model.root.visible = false;
     npc.model.rig.rotation.set(0, 0, 0);
     npc.model.rig.position.set(0, 0, 0);
@@ -493,6 +565,7 @@ export class NpcManager {
     npc.state = 'knocked';
     npc.stateTimer = 1.22;
     npc.isSliced = true;
+    npc.stage1VisualAdapter?.setSlicedOverride(true);
     npc.canChainCollide = keepChainCollide;
     const sideSign = hitDirX >= 0 ? 1 : -1;
     // Piece 1: Head pops high & spins like a comedic cork!
@@ -690,6 +763,52 @@ export class NpcManager {
       return 'security_guard';
     }
 
+    // Stage 1 Exclusive Crowd Distribution (all 6 personality classes + angry_commuter + rare comedian)
+    if (this.ruleFlags.isStage1) {
+      if (zoneId === 'entrance' || zoneId === 'ticket_gates') {
+        if (r < 0.25) return 'salaryman';
+        if (r < 0.43) return 'headphone_guy';
+        if (r < 0.56) return 'tourist';
+        if (r < 0.65) return 'ramen_customer';
+        if (r < 0.73) return 'sleeping_salaryman';
+        if (r < 0.8) return 'angry_commuter';
+        if (r < 0.85) return 'comedian';
+        if (r < 0.91) return 'schoolgirl';
+        if (r < 0.96) return 'elderly_woman';
+        return 'station_staff';
+      }
+      if (zoneId === 'shopping_corridor' || zoneId === 'concourse') {
+        if (r < 0.16) return 'salaryman';
+        if (r < 0.28) return 'headphone_guy';
+        if (r < 0.39) return 'ramen_customer';
+        if (r < 0.49) return 'tourist';
+        if (r < 0.57) return 'sleeping_salaryman';
+        if (r < 0.64) return 'sumo';
+        if (r < 0.73) return 'angry_commuter';
+        if (r < 0.79) return 'comedian';
+        if (r < 0.84) return 'chikan_otoko';
+        if (r < 0.89) return 'schoolgirl';
+        if (r < 0.94) return 'elderly_woman';
+        if (r < 0.97) return 'station_staff';
+        if (r < 0.985) return 'delivery_worker';
+        return 'security_guard';
+      }
+      if (r < 0.14) return 'salaryman';
+      if (r < 0.24) return 'headphone_guy';
+      if (r < 0.34) return 'tourist';
+      if (r < 0.42) return 'ramen_customer';
+      if (r < 0.5) return 'sleeping_salaryman';
+      if (r < 0.58) return 'sumo';
+      if (r < 0.67) return 'angry_commuter';
+      if (r < 0.73) return 'comedian';
+      if (r < 0.79) return 'chikan_otoko';
+      if (r < 0.84) return 'delivery_worker';
+      if (r < 0.89) return 'schoolgirl';
+      if (r < 0.94) return 'elderly_woman';
+      if (r < 0.97) return 'station_staff';
+      return 'security_guard';
+    }
+
     if (zoneId === 'entrance' || zoneId === 'ticket_gates') {
       if (r < 0.28) return 'salaryman';
       if (r < 0.49) return 'headphone_guy';
@@ -743,7 +862,8 @@ export class NpcManager {
     obstacles: RunnerObstacle[],
     hazardBias = 0,
     forcedCount?: number,
-    targetActiveCap = 36
+    targetActiveCap = 36,
+    playerPosZ?: number
   ): void {
     if (z < -(this.totalDistance - 12)) return;
 
@@ -765,7 +885,8 @@ export class NpcManager {
           (n) =>
             !n.active &&
             (!this.ruleFlags.chikanInstantLose || n.archetype !== 'security_guard') &&
-            (this.ruleFlags.isSamuraiStage || n.archetype !== 'ninja')
+            (this.ruleFlags.isSamuraiStage || n.archetype !== 'ninja') &&
+            (this.ruleFlags.isStage1 || (n.archetype !== 'angry_commuter' && n.archetype !== 'comedian'))
         );
       }
       if (!candidate) return;
@@ -776,13 +897,24 @@ export class NpcManager {
         stats.effectiveCategory === 'chaser' ||
         stats.effectiveCategory === 'obstacle';
 
+      // Fair Stage 1 guard: never spawn Dangerous / Chaser / Obstacle NPCs close in front of player
+      if (
+        this.ruleFlags.isStage1 &&
+        isHazard &&
+        playerPosZ !== undefined &&
+        z > playerPosZ - 22
+      ) {
+        continue;
+      }
+
       const chosenLane = pickSafeSpawnLane(
         z,
         candidate.archetype,
         isHazard,
         usedLanes,
         obstacles,
-        this.pool
+        this.pool,
+        Boolean(this.ruleFlags.isStage1)
       );
       if (chosenLane === -1) continue;
       usedLanes.add(chosenLane);
@@ -793,8 +925,18 @@ export class NpcManager {
       candidate.aiState = 'patrol';
       candidate.state = 'walking';
       candidate.stateTimer = 0;
+      candidate.stateDuration = 0;
+      candidate.chaseElapsed = 0;
       candidate.attackCooldownTimer = 0;
       candidate.panicCooldown = 0;
+      candidate.recoveryImmunityTimer = 0;
+      candidate.lookAtPlayerWeight = 0;
+      candidate.turnBank = 0;
+      candidate.comedianGag = COMEDIAN_GAGS[this.comedianGagSeq++ % COMEDIAN_GAGS.length];
+      candidate.comedianGagTriggered = false;
+      candidate.hasScoredPlayerBump = false;
+      candidate.hasScoredChain = false;
+      candidate.lodAccum = 0;
       candidate.projCooldown = 0.75 + Math.random() * 0.85;
       candidate.shootPoseTimer = 0;
       candidate.chainDepth = 0;
@@ -809,12 +951,15 @@ export class NpcManager {
       candidate.pos.set(lx, this.groundYFn(spawnZ), spawnZ);
       candidate.baseX = lx;
       candidate.walkDirZ =
-        candidate.archetype === 'security_guard' || candidate.archetype === 'delivery_worker'
+        candidate.archetype === 'security_guard' ||
+        candidate.archetype === 'delivery_worker' ||
+        candidate.archetype === 'angry_commuter'
           ? 1
           : Math.random() < 0.72
             ? 1
             : -1;
       candidate.yaw = candidate.walkDirZ > 0 ? 0 : Math.PI;
+      candidate.prevYaw = candidate.yaw;
       candidate.baseSpeed = stats.movementSpeed * (0.9 + Math.random() * 0.22);
       candidate.speechTimer = 0;
       candidate.speechCooldown = Math.random() * 2.0;
@@ -825,6 +970,7 @@ export class NpcManager {
       candidate.model.rig.position.set(0, 0, 0);
       if (candidate.model.ramenBowl) candidate.model.ramenBowl.visible = true;
       if (candidate.model.dollyCart) candidate.model.dollyCart.visible = true;
+      candidate.stage1VisualAdapter?.resetToPatrol();
       if (candidate.model.otakuHypeGroup) {
         candidate.model.otakuHypeGroup.visible =
           candidate.archetype === 'chikan_otoko' && this.stage2StripLevel >= 1;
@@ -1112,7 +1258,7 @@ export class NpcManager {
     const gy = this.groundYFn(pos.z);
     const side = Math.random() < 0.5 ? -1 : 1;
     if (piece === 'cap') {
-      const cap = new THREE.Mesh(this.clothCapGeo, this.clothSlateMat);
+      const cap = new THREE.Mesh(this.clothCapGeo, this.clothWhiteMat);
       cap.position.set(pos.x, gy + 1.8, pos.z);
       this.scene.add(cap);
       this.droppedProps.push({
@@ -1123,7 +1269,7 @@ export class NpcManager {
         duration: 1.45,
       });
     } else if (piece === 'jacket') {
-      const jacket = new THREE.Mesh(this.clothJacketGeo, this.clothSlateMat);
+      const jacket = new THREE.Mesh(this.clothJacketGeo, this.clothBlackMat);
       jacket.position.set(pos.x, gy + 1.2, pos.z);
       this.scene.add(jacket);
       this.droppedProps.push({
@@ -1363,7 +1509,8 @@ export class NpcManager {
           obstacles,
           density.hazardBias,
           undefined,
-          density.targetActiveNpcs
+          density.targetActiveNpcs,
+          playerPos.z
         );
         this.nextSpawnZ -= spacing;
       }
@@ -1435,6 +1582,11 @@ export class NpcManager {
       if (n.active && n.speechTimer > 0) activeBubbleCount += 1;
     }
 
+    const isStage1 = Boolean(this.ruleFlags.isStage1);
+    const maxActiveRagdolls =
+      this.qualityTier === 'low' ? 10 : this.qualityTier === 'medium' ? 16 : 24;
+    const lodInterval = this.qualityTier === 'low' ? 0.05 : this.qualityTier === 'medium' ? 0.036 : 0;
+
     for (const npc of this.pool) {
       if (!npc.active) continue;
 
@@ -1456,8 +1608,16 @@ export class NpcManager {
 
       const npcGroundY = this.groundYFn(npc.pos.z);
 
-      if (npc.aiState === 'knocked') {
-        npc.physicsController.stepMotion(npc, delta, this.deactivate, npcGroundY);
+      if (
+        npc.aiState === 'knocked' ||
+        npc.aiState === 'stumbling' ||
+        npc.aiState === 'getting_up' ||
+        npc.aiState === 'comedian_gag'
+      ) {
+        npc.physicsController.stepMotion(npc, delta, this.deactivate, npcGroundY, {
+          isStage1,
+          playerPosZ: playerPos.z,
+        });
         if (npc.active) {
           updateNpcAnimation(
             npc,
@@ -1471,13 +1631,29 @@ export class NpcManager {
         continue;
       }
 
+      // Distant patrol LOD throttling on Low/Medium mobile tiers (zero visual pop!)
+      let stepDelta = delta;
+      if (
+        lodInterval > 0 &&
+        npc.aiState === 'patrol' &&
+        Math.abs(npc.pos.z - playerPos.z) > 42
+      ) {
+        npc.lodAccum += delta;
+        if (npc.lodAccum < lodInterval) {
+          continue;
+        }
+        stepDelta = npc.lodAccum;
+        npc.lodAccum = 0;
+      }
+
       const aiRes = updateNpcAi(
         npc,
-        delta,
+        stepDelta,
         playerPos,
         isPlaying,
         onSecuritySpot,
-        this.stage2StripLevel
+        this.stage2StripLevel,
+        { isStage1 }
       );
       npc.pos.y = this.groundYFn(npc.pos.z);
       if (aiRes.chaserActive) chaserActive = true;
@@ -1489,7 +1665,7 @@ export class NpcManager {
         playerPos.z < -10 &&
         (npc.archetype === 'ninja' || npc.archetype === 'security_guard')
       ) {
-        npc.projCooldown = Math.max(0, npc.projCooldown - delta);
+        npc.projCooldown = Math.max(0, npc.projCooldown - stepDelta);
         const dzAhead = playerPos.z - npc.pos.z;
         if (
           npc.projCooldown <= 0 &&
@@ -1509,7 +1685,7 @@ export class NpcManager {
 
       updateNpcAnimation(
         npc,
-        delta,
+        stepDelta,
         elapsed,
         playerPos,
         showIndicators,
@@ -1546,7 +1722,7 @@ export class NpcManager {
       }
     }
 
-    // 5. NPC-to-NPC bowling & nervous panic collisions (capped at 3 impacts per chain)
+    // 5. NPC-to-NPC spatial bowling, stumbling & nervous panic collisions (capped at 3 impacts per chain)
     if (isPlaying && onPairCollision) {
       if (this.chainImpactCounts.size > 250) {
         const firstKey = this.chainImpactCounts.keys().next().value;
@@ -1556,7 +1732,12 @@ export class NpcManager {
         this.pool,
         () => this.allocHitToken(),
         this.chainImpactCounts,
-        onPairCollision
+        onPairCollision,
+        {
+          isStage1,
+          elapsed,
+          maxActiveRagdolls,
+        }
       );
     }
 
@@ -1564,6 +1745,9 @@ export class NpcManager {
   }
 
   public dispose(): void {
+    for (const npc of this.pool) {
+      npc.stage1VisualAdapter?.dispose();
+    }
     this.clearDroppedProps();
     this.clearProjectiles();
     for (const p of this.projectiles) {
@@ -1612,6 +1796,7 @@ export class NpcManager {
     this.clothTieGeo.dispose();
     this.clothGlassesGeo.dispose();
     this.clothSlateMat.dispose();
+    this.clothWhiteMat.dispose();
     this.clothShortsMat.dispose();
     this.clothBlackMat.dispose();
     this.clothNavyMat.dispose();

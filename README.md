@@ -1,44 +1,77 @@
 # Bumping Man (ぶつかり男)
 
-> **A chaotic, dark-comedy 3D Japanese train station arcade runner built from scratch with Three.js, React 19, TypeScript, and procedural Web Audio.**
+> **A chaotic, dark-comedy 3D Japanese train station arcade runner built with Three.js, React 19, TypeScript, procedural Web Audio, and Capacitor Android packaging.**
 
-[![Play Live Demo](https://img.shields.io/badge/Play-Live%20Demo-f43f5e?style=for-the-badge&logo=googlechrome&logoColor=white)](https://ais-pre-c3j2vpmlcrgeqflpmagcdx-152353268269.asia-east1.run.app)
+[![Download Android APK](https://img.shields.io/badge/Download-BumpingMan1.apk-10b981?style=for-the-badge&logo=android&logoColor=white)](./BumpingMan1.apk)
 [![CI](https://img.shields.io/badge/CI-Typecheck%20%26%20Build-22c55e?style=for-the-badge&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
+[![Build APK](https://img.shields.io/badge/Workflow-Build%20Android%20APK-3ddc84?style=for-the-badge&logo=android&logoColor=white)](.github/workflows/build-apk.yml)
+[![AI Workflow](https://img.shields.io/badge/AI%20Agents-AGENTS.md-6366f1?style=for-the-badge)](AGENTS.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Three.js](https://img.shields.io/badge/Three.js-WebGL-000000?logo=threedotjs&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)
-![Web Audio API](https://img.shields.io/badge/Audio-100%25%20Procedural%20Web%20Audio-f59e0b)
-
-**Play Live:** [https://ais-pre-c3j2vpmlcrgeqflpmagcdx-152353268269.asia-east1.run.app](https://ais-pre-c3j2vpmlcrgeqflpmagcdx-152353268269.asia-east1.run.app)
+![Capacitor](https://img.shields.io/badge/Android-Capacitor%206-119EFF?logo=capacitor&logoColor=white)
 
 ---
 
 ## Table of Contents
 
-1. [Overview](#overview)
-2. [Core Gameplay Loop & Controls](#core-gameplay-loop--controls)
-3. [Playable Stages & Daily Challenge](#playable-stages--daily-challenge)
-4. [NPC Archetypes & Physics Classes](#npc-archetypes--physics-classes)
-5. [System Design & Architecture](#system-design--architecture)
-   - [High-Level Engine / UI Separation](#high-level-engine--ui-separation)
-   - [Simulation Loop & Subsystem Data Flow](#simulation-loop--subsystem-data-flow)
-   - [3D World Streaming & Procedural Assets](#3d-world-streaming--procedural-assets)
-   - [Mobile Optimization & Adaptive Quality Tiers](#mobile-optimization--adaptive-quality-tiers)
-   - [Procedural Audio & Priority Haptics](#procedural-audio--priority-haptics)
-6. [Project Structure](#project-structure)
-7. [Quick Start & Verification](#quick-start--verification)
-8. [License](#license)
+1. [Download & Run Android APK (`BumpingMan1.apk`)](#download--run-android-apk-bumpingman1apk)
+2. [Overview](#overview)
+3. [Core Gameplay Loop & Controls](#core-gameplay-loop--controls)
+4. [Playable Stages & Daily Challenge](#playable-stages--daily-challenge)
+5. [Stage 1 Visuals, VFX & Living World](#stage-1-visuals-vfx--living-world)
+6. [NPC Archetypes & Physics Classes](#npc-archetypes--physics-classes)
+7. [System Design & Architecture](#system-design--architecture)
+8. [Project Structure](#project-structure)
+9. [Quick Start, Testing & Error Recovery](#quick-start-testing--error-recovery)
+10. [AI Coding Assistant Workflow (`AGENTS.md`)](#ai-coding-assistant-workflow-agentsmd)
+11. [License](#license)
+
+---
+
+## Download & Run Android APK (`BumpingMan1.apk`)
+
+An installable Android APK is checked directly into the repository root at **[`BumpingMan1.apk`](./BumpingMan1.apk)** (`~10 MB`, Package ID `com.bumpingman.arcade`, **Android 5.1 / API 22+** with offline WebGL assets & all `.glb` 3D character models bundled).
+
+### How to Install & Play on Android
+
+1. **Download the APK**:
+   - On GitHub, click **[`BumpingMan1.apk`](./BumpingMan1.apk)** and choose **Download raw** (or **View raw**), or download it directly onto your Android phone using Chrome.
+   - *(Alternatively, download the latest build artifact from the [Build Android APK](.github/workflows/build-apk.yml) GitHub Actions workflow.)*
+2. **Allow Sideloading ("Install unknown apps")**:
+   - Open your Android **Files** app or Chrome **Downloads** and tap `BumpingMan1.apk`.
+   - When prompted, open **Settings** and enable **Allow from this source** for your browser or file manager.
+3. **Install & Launch**:
+   - Tap **Install**. Because `BumpingMan1.apk` is debug-signed for open distribution (not downloaded from Google Play), Play Protect may display *"Unknown app"* or *"App isn't recognized"* — tap **More details -> Install anyway** (or **Scan app -> Install**).
+   - Tap **Open** (or launch **Bumping Man** from your Android app drawer).
+4. **First-Run Tips on Mobile**:
+   - Tap **PLAY STAGE 1** to unlock mobile Web Audio playback (tap once if your device was muted; uncheck silent/ringer mute on your phone for full SFX, voiceovers, and arcade BGM).
+   - Use the on-screen touch pad / swipe gestures plus **Jump**, **Slide**, **Dash/Slash**, and **Fever Blast** buttons.
+   - If your device drops frames on older mobile GPUs, tap the **Settings** gear icon and switch Quality from `Medium` to `Low`.
+
+### Rebuild `BumpingMan1.apk` Locally
+
+Requires **Node.js `>= 20`**, **Java 17 (JDK 17)**, and **Android SDK 34** (`platforms;android-34`, `build-tools;34.0.0`):
+
+```bash
+export ANDROID_HOME=/opt/android-sdk   # Adjust to your Android SDK path
+npm install
+chmod +x android/gradlew
+npm run apk:build
+```
+
+This runs `npm run build`, syncs `dist/` (including `public/assets/models/*.glb`) into Capacitor (`npx cap sync android`), builds `android/app/build/outputs/apk/debug/app-debug.apk`, and copies it to `./BumpingMan1.apk`.
 
 ---
 
 ## Overview
 
-**Bumping Man (ぶつかり男)** is a satirical 3D Japanese station arcade runner inspired by Japan's infamous rush-hour *butsukari otoko* phenomenon. Each stage transforms you into a distinct archetype racing across iconic Japanese transit hubs before the departure whistle blows—balancing high-speed lane weaving, cartoon shoulder-bump combos, chain bowling collisions, and stage-specific hazards.
+**Bumping Man (ぶつかり男)** is a satirical 3D Japanese station arcade runner inspired by Japan's rush-hour *butsukari otoko* phenomenon. Race across five iconic Japanese transit hubs before the departure whistle blows—balancing high-speed lane weaving, shoulder-bump combos, chain bowling collisions, destructible station props, and stage-specific hazards.
 
-Everything in the game—from 3D station geometry, animated character rigs, billboards, and particle bursts to dynamic synth/BGM tracks, katana clashes, and station announcements—is generated **100% procedurally in the browser** with zero external sprite sheets, audio files, or backend servers required.
+Stage 1 (*Tokyo Station Express Dash*) combines stylized `.glb` rigged character models, realistic warm/cool station lighting, reflective concourse tiling, arcade hitstop & impact VFX, and an animated **Living World** (background commuters checking phones, reading signs, carrying luggage, opening train doors, live departure boards, and ticking station clocks). All audio—SFX, crowd ambience, voiceovers, and dynamic BGM—is synthesized procedurally in Web Audio with zero external sound files or backend servers required.
 
 ---
 
@@ -74,14 +107,21 @@ Everything in the game—from 3D station geometry, animated character rigs, bill
 
 | Stage | Hub & Distance | Timer & Target Train | Playable Character | Signature Mechanics & Hazards |
 | :---: | :--- | :--- | :--- | :--- |
-| **1** | **Tokyo Station Express Dash**<br>*520m · Platform 14* | `65s` · 08:45 Shinkansen | **Bumping Man** (`ぶつかり男`) | Classic rush-hour rules: bump salarymen, tourists, ramen diners & Sumo wrestlers. Avoid Schoolgirls, Elderly passengers, Station Staff & chasing Security Guards. Busting *Chikan Otoko* grants `+1000 pts` & `+1 Life`. |
+| **1** | **Tokyo Station Express Dash**<br>*520m · Platform 14* | `65s` · 08:45 Shinkansen | **Bumping Man** (`ぶつかり男`) | Rigged GLB hero (black pigeon tee & white green-pyramid cap), Tokyo Station lighting & Living World commuters. Bump salarymen, tourists, ramen diners & Sumo wrestlers; avoid Schoolgirls, Elderly passengers, Station Staff & chasing Security Guards. Busting *Chikan Otoko* grants `+1000 pts` & `+1 Life`. |
 | **2** | **Kawaii Harajuku-Shinjuku Rush**<br>*600m · Platform 7* | `70s` · 21:15 Kawaii Express | **Kawaii Schoolgirl** (`カワイイ女子高生`) | Pastel Takeshita Street & Sakura Atrium aesthetic. **Everyone is fair game** (including Station Staff!). Crashing into *Chikan Otoko* causes an **instant loss**. |
-| **3** | **Kyoto Samurai Slash Terminal**<br>*640m · Platform 9* | `72s` · 19:30 Shogun Shinkansen | **Samurai** (`サムライ剣豪`) | Wield a katana with metallic `'shing'` clash SFX and screen flashes. Bumped/slashed NPCs **split into 3 flying pieces** (head, torso, legs). Station Ninjas throw spinning **shurikens** and Security fires **Koban blasters**—dash to parry! Unblocked heavy/projectile hits strip **4 armor pieces** (*Kabuto, Do, Sode, Suneate*) down to a polka-dot *fundoshi*. |
-| **4** | **Midnight Osaka Dotonbori Dash**<br>*680m · Platform 3* | `76s` · 23:40 Namba Rapid | **Drunk Salaryman** (`酔っ払い社員`) | Neon midnight Dotonbori with **open left/right platform drop-offs** onto live train tracks. Collect **Sake** bottles to steady your wobbling drunk distortion shader—but drinking **5 bottles within 18s** triggers a 3s *bero-bero* vomit stall. |
-| **5** | **Shibuya Crossing Chaos**<br>*720m · Platform 1* | `78s` · 23:55 Yamanote Final | **American Gaijin** (`アメフト外人`) | Starts outdoors at **Shibuya Scramble Crossing** and charges **down a multi-tier subway staircase ramp** into Shibuya Station. Completely **unstoppable against all NPCs**. Heavy hits knock off **4 detachable football gear pieces** (*Helmet, Pads, Jersey, Cleats*). **Sake/Beer** trigger *Rage Speed*; **Weed** triggers *Herb Haze Slow-Mo & Super-Jump*. **Only moving Yamanote trains can stop you.** |
+| **3** | **Kyoto Samurai Slash Terminal**<br>*640m · Platform 9* | `72s` · 19:30 Shogun Shinkansen | **Samurai** (`サムライ剣豪`) | Wield a katana with metallic `'shing'` clash SFX and screen flashes. Bumped/slashed NPCs **split into 3 flying pieces** (head, torso, legs). Station Ninjas throw spinning **shurikens** and Security fires **Koban blasters**—dash to parry! Unblocked hits strip **4 armor pieces** down to a polka-dot *fundoshi*. |
+| **4** | **Midnight Osaka Dotonbori Dash**<br>*680m · Platform 3* | `76s` · 23:40 Namba Rapid | **Drunk Salaryman** (`酔っ払い社員`) | Neon midnight Dotonbori with **open left/right platform drop-offs** onto live train tracks. Collect **Sake** bottles to steady your wobbling distortion shader—drinking **5 bottles within 18s** triggers a 3s *bero-bero* vomit stall. |
+| **5** | **Shibuya Crossing Chaos**<br>*720m · Platform 1* | `78s` · 23:55 Yamanote Final | **American Gaijin** (`アメフト外人`) | Starts outdoors at **Shibuya Scramble Crossing** and charges **down a multi-tier subway staircase ramp** into Shibuya Station. **Unstoppable against all NPCs**, with 4 detachable football gear pieces. **Sake/Beer** trigger *Rage Speed*; **Weed** triggers *Herb Haze Slow-Mo & Super-Jump*. Only moving Yamanote trains stop you. |
 | **Daily** | **Daily Challenge**<br>*UTC Seeded (`YYYY-MM-DD`)* | Variable (`60s–75s`) | Rotates across characters | Deterministic daily FNV-1a seed rotates station hubs, shuffles interior zones, and applies modifiers (`NO JUMPING`, `1-LIFE SUDDEN DEATH`, `BULLET SPEED +22%`, `PURE SKILL`, `NO-MERCY RUSH`) with daily streak tracking. |
 
-*(Stage 6 — **Tokyo Underground Mall** — is defined as an upcoming tour teaser in the stage registry.)*
+---
+
+## Stage 1 Visuals, VFX & Living World
+
+- **Rigged GLB Models (`public/assets/models/*.glb`)**: `bumpingManPlayerAdapter.ts` and `stage1NpcVisualAdapter.ts` replace Stage 1 capsule primitives for the hero, Salaryman, Tourist, Headphone Guy, and Ramen Customer with dedicated animated 3D models while keeping gameplay hitboxes exact.
+- **Japanese Station Architecture & Lighting**: Controlled warm interior overhead fixtures paired with cool concourse accents, tactile yellow platform paving, polished reflective floor surfaces, overhead signage, electronic departure boards, ticket gates, structural pillars, benches, and vending machines.
+- **Arcade VFX (`stage1VfxSystem.ts` & `propDestructionSystem.ts`)**: Collision-scaled directional impact bursts, airborne trails, landing shockwave rings, escalating chain-reaction sparks, dash wind streaks, fever aura pulses, and breakable station props.
+- **Living World (`stage1LivingCrowd.ts` & `stage1LivingWorld.ts`)**: Pooled non-colliding background commuters walking routes, reading signs, checking smartphones, chatting, reacting to nearby chaos, animated train doors, and live clocks/departure boards—isolated from gameplay physics and auto-scaled per quality tier.
 
 ---
 
@@ -90,13 +130,11 @@ Everything in the game—from 3D station geometry, animated character rigs, bill
 All 13 station NPCs inherit data-driven parameters from `NPC_STATS_REGISTRY` and belong to one of six behavioral physics classes handled by `NPCPhysicsController`:
 
 - **Lightweight (`salaryman`, `headphone_guy`, `ramen_customer`)**: Low mass (`0.8–0.9`), high launch impulse, triggers up to 3-deep **chain bowling collisions**.
-- **Heavyweight (`sumo`, `delivery_worker`)**: High mass (`2.4–2.6`) and knockback resistance; resists non-dashing hits and slows standard runners unless dashing, Samurai-slashing, or in Gaijin mode. Bumping a Sumo unleashes a **7.5m Sumo Smash shockwave**.
+- **Heavyweight (`sumo`, `delivery_worker`)**: High mass (`2.4–2.6`) and knockback resistance; resists non-dashing hits unless dashing, Samurai-slashing, or in Gaijin mode. Bumping a Sumo unleashes a **7.5m Sumo Smash shockwave**.
 - **Aggressive (`security_guard`)**: High-speed chaser with glowing baton (`4.8 m/s`); pursues fouled runners and fires Koban blaster bolts in Stage 3.
 - **Nervous (`tourist`, `sleeping_salaryman`)**: Swaying or panicked lane movement with suitcase/briefcase debris scatters and bonus score multipliers.
 - **Special (`ninja`, `chikan_otoko`)**: Fast lane-darting shinobi (`3.3 m/s`, Stage 3 shurikens) and high-risk/high-reward *Chikan Otoko* (`+1000 pts` or Stage 2 instant loss).
 - **Dangerous (`schoolgirl`, `elderly_woman`, `station_staff`)**: Protected passengers/staff whose legality toggles dynamically per stage via `NpcStageRuleFlags`.
-
-Camera trauma shake scales dynamically from `NPCPhysicsController.computeCameraShakeIntensity()` using each NPC's mass, active combo count, and perfect-bump state.
 
 ---
 
@@ -104,7 +142,7 @@ Camera trauma shake scales dynamically from `NPCPhysicsController.computeCameraS
 
 ### High-Level Engine / UI Separation
 
-React manages only declarative menus, modals, mobile touch overlays, and the HUD. All 60fps simulation, Three.js rendering, physics, AI, and audio scheduling live inside a decoupled TypeScript engine (`GameEngine`) communicating via throttled immutable `HudSnapshot` payloads.
+React manages only declarative menus, modals, mobile touch overlays, and the HUD. All 60fps simulation, Three.js rendering, physics, AI, and audio scheduling live inside `GameEngine`, communicating via throttled immutable `HudSnapshot` payloads:
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -120,8 +158,8 @@ React manages only declarative menus, modals, mobile touch overlays, and the HUD
 │  ┌───────────────────┐  ┌───────────────────┐  ┌─────────────────────┐  │
 │  │  RunnerWorld      │  │  NpcManager       │  │  ComboScoringSystem │  │
 │  │  Chunk Pool       │  │  AI · Physics ·   │  │  hitToken Dedup ·   │  │
-│  │  Stair/Ground Y   │  │  3-Piece Slices · │  │  4.8s Decay Timer · │  │
-│  │  Live Trains      │  │  Projectiles      │  │  Fever & Shields    │  │
+│  │  Living World ·   │  │  3-Piece Slices · │  │  4.8s Decay Timer · │  │
+│  │  Stage 1 VFX      │  │  GLB Adapters     │  │  Fever & Shields    │  │
 │  └───────────────────┘  └───────────────────┘  └─────────────────────┘  │
 └───────┬──────────────────────────┬──────────────────────────┬───────────┘
         │                          │                          │
@@ -134,39 +172,13 @@ React manages only declarative menus, modals, mobile touch overlays, and the HUD
 └──────────────────┘    └─────────────────────┘    └──────────────────────┘
 ```
 
-### Simulation Loop & Subsystem Data Flow
+### Adaptive Quality Tiers (`src/game/qualityProfile.ts`)
 
-Each `requestAnimationFrame` tick executes a clamped delta update (`min(0.05, delta)` multiplied by active slow-motion hitstop/Weed time scale):
-
-1. **Input & Ground Elevation**: Reads keyboard/joystick vectors, updates lane interpolation (`LANE_XS`), jump/slide arcs, and Stage 5 ramp height via `RunnerWorld.getGroundY(z)` (smoothly descending from outdoor Shibuya Crossing `-175m` to `-295m` underground).
-2. **World Streaming & Obstacles**: Recycles station corridor chunks ahead/behind the player, animates Yamanote crossing warnings/trains, and checks open platform edges (Stages 4–5).
-3. **NPC Update (`NpcManager`)**: Ticks pooled NPCs through `updateNpcAi`, `NPCPhysicsController` (player-NPC collision + NPC-NPC bowling pair collisions with `hitToken` deduplication), `updateNpcAnimation`, and Stage 3 enemy projectiles (`shuriken` & `blaster` parry detection).
-4. **Scoring & Impact Feedback**: Updates `ComboScoringSystem`, triggers screen flashes (`bumpFlashTimer`, `samuraiSlashFlashTimer`, `crashFlashTimer`), point-light bursts (`impactLight`), multi-axis trauma shake, procedural Web Audio SFX, and priority haptics.
-5. **Rendering & Throttled HUD Sync**: Renders via direct `WebGLRenderer` (Mobile/Low/Medium) or `EffectComposer` + `UnrealBloomPass` + custom `DrunkDistortionShader` (High/Shader-enabled), pushing `HudSnapshot` updates at the tier's `hudInterval` (`40ms–60ms`) or immediately on critical impact events.
-
-### 3D World Streaming & Procedural Assets
-
-- **Fixed Chunk & NPC Pooling**: `RunnerWorld` streams corridor/station segments inside a rolling `chunkBehind`–`chunkLookahead` window, while `NpcManager` pre-allocates a reusable pool (`POOL_RECIPE`) across all 13 archetypes so active runs never allocate new Three.js geometries mid-sprint.
-- **Zero-GC Scratch Vectors**: Hot physics and camera loops reuse module-scoped `THREE.Vector2` / `THREE.Vector3` scratch objects (`_v3`, `_dir`, `_aimDir`) to avoid garbage-collection frame hitches.
-- **Procedural Texture Atlas**: `StationTextureSet` draws signs, ramen bowls, Shibuya Scramble crosswalk stripes, kanji banners, stone/tile patterns, and neon storefronts onto HTML5 Canvases once per session with mipmapping capped to each hardware tier's `maxAnisotropy`.
-
-### Mobile Optimization & Adaptive Quality Tiers
-
-`src/game/qualityProfile.ts` inspects WebGL `WEBGL_debug_renderer_info`, software GL flags, `navigator.hardwareConcurrency`, `navigator.deviceMemory`, and coarse-pointer / mobile UA signals at startup to auto-select a hardware profile (also overridable in Settings with an optional live FPS counter):
-
-| Tier | Target Hardware | Pixel Ratio Cap | Soft Shadows | Mirror Reflector | Bloom Pass | Drunk/Weed Shader | Draw Horizon | HUD Sync |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`low`** | Older phones, software GL, ≤4 cores / ≤4GB RAM | `1.0x` | Off | Off | Off | Hardware GL only | `112m` (`92m` ahead) | `60ms` |
-| **`medium`** *(Mobile Default)* | Flagship mobile GPUs (Adreno 7xx/8xx, Xclipse 9xx, Apple GPU, Mali-G710+) & weak desktop iGPUs | `1.25x` | Off | Off | Off | Hardware GL only | `130m` (`110m` ahead) | `50ms` |
-| **`high`** *(Desktop Default)* | Dedicated / modern desktop GPUs | `2.0x` | On | On | On | On | `145m` (`125m` ahead) | `40ms` |
-
-- **Lightweight Screen Warp on Mobile**: When Bloom is disabled on mobile (`low`/`medium`), Stage 4 drunk distortion and Stage 5 weed haze still run cleanly through a lightweight post-pass or direct renderer fallback without expensive multi-pass bloom overhead.
-
-### Procedural Audio & Priority Haptics
-
-- **Multi-Bus Web Audio (`SoundEngine`)**: Synthesizes real-time SFX (`sfxGain`), looping station crowd/train ambience (`ambienceGain`), and urgency-adaptive procedural BGM (`musicGain`). Stage 3 Samurai bumps trigger `playSamuraiShingClash()`—combining a sweeping high-pass noise transient, bandpass-filtered metallic bite, five detuned inharmonic steel partials, and a grounded impact thud.
-- **Speech & Vocal Layer (`VoiceOverEngine` & `NpcVoiceSfxManager`)**: Uses Web Speech synthesis + procedural pitch-modulated vocal bursts for Japanese combo announcements, station warnings, and NPC bump reactions.
-- **Priority-Locked Haptics (`HapticsEngine`)**: Wraps `navigator.vibrate` with priority locks so heavy collisions (`sumoSmash`, `gearBreak`, `foulImpact`, `gameOver`) cannot be overwritten by minor near-miss or footstep pulses. Configurable in Settings.
+| Tier | Target Hardware | Pixel Ratio Cap | Soft Shadows | Mirror Reflector | Bloom Pass | Draw Horizon | HUD Sync |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`low`** | Older phones, software GL, <=4 cores / <=4GB RAM | `1.0x` | Off | Off | Off | `112m` (`92m` ahead) | `60ms` |
+| **`medium`** *(Mobile Default)* | Modern mobile GPUs & integrated GPUs | `1.25x` | Off | Off | Off | `130m` (`110m` ahead) | `50ms` |
+| **`high`** *(Desktop Default)* | Dedicated / modern desktop GPUs | `2.0x` | On | On | On | `145m` (`125m` ahead) | `40ms` |
 
 ---
 
@@ -175,89 +187,146 @@ Each `requestAnimationFrame` tick executes a clamped delta update (`min(0.05, de
 ```text
 bumping-man/
 ├── .github/workflows/
-│   └── ci.yml                  # GitHub Actions typecheck & Vite build CI
+│   ├── ci.yml                      # Bun frozen-lockfile, typecheck, build & asset check
+│   └── build-apk.yml               # Automated Android SDK 34 APK build workflow
+├── android/                        # Capacitor 6 native Android project (com.bumpingman.arcade)
+├── public/assets/
+│   ├── aistudio/                   # Design reference stills
+│   └── models/                     # Stage 1 GLB character assets (hero + 4 NPCs)
+│       ├── bumping_man.glb
+│       ├── npc_headphone_guy.glb
+│       ├── npc_ramen_customer.glb
+│       ├── npc_salaryman.glb
+│       └── npc_tourist.glb
 ├── src/
 │   ├── audio/
-│   │   ├── soundEngine.ts      # Procedural Web Audio synth (SFX, ambience, BGM)
-│   │   ├── voiceOverEngine.ts  # Milestone & stage intro Japanese voiceovers
-│   │   └── npcVoiceSfxManager.ts # Per-archetype NPC vocal reactions
+│   │   ├── npcVoiceSfxManager.ts   # Per-archetype NPC vocal reactions
+│   │   ├── soundEngine.ts          # Procedural Web Audio synth (SFX, ambience, BGM)
+│   │   └── voiceOverEngine.ts      # Milestone & stage intro voiceovers
 │   ├── components/
-│   │   ├── ArcadeLogo.tsx      # Stylized arcade title & header branding
-│   │   ├── GameplayHud.tsx     # Score, combo, armor/gear pills, screen flashes, FPS
-│   │   ├── MainMenu.tsx        # Stage selector, Daily Challenge card, menu actions
-│   │   ├── MobileControls.tsx  # Virtual analog pad, swipe gestures & action buttons
-│   │   └── Modals.tsx          # Settings (quality, FPS, haptics), Guide, Scores
+│   │   ├── ArcadeLogo.tsx          # Stylized arcade title & header branding
+│   │   ├── GameplayHud.tsx         # Score, combo, armor/gear pills, screen flashes, FPS
+│   │   ├── MainMenu.tsx            # Stage selector, Daily Challenge card, menu actions
+│   │   ├── MobileControls.tsx      # Virtual analog pad, swipe gestures & action buttons
+│   │   ├── Modals.tsx              # Settings (quality, FPS, haptics), Guide, Scores
+│   │   └── SuperFinishGoalModal.tsx # Post-run bonus / super-finish summary overlay
 │   ├── game/
-│   │   ├── GameEngine.ts       # Core Three.js loop, camera, player & post-processing
-│   │   ├── runnerWorld.ts      # Chunked 3D station builder, ramps & live trains
-│   │   ├── npcSystem.ts        # Pooled NPC manager, 3-piece slicing & projectiles
-│   │   ├── npcAi.ts            # Lane-weaving, ninja darts, security chaser AI
-│   │   ├── npcPhysics.ts       # Mass-based impulse, bowling chains & camera trauma
-│   │   ├── npcAnimation.ts     # Procedural limb gait, slices & ragdoll tumbles
-│   │   ├── npcDensity.ts       # Combo-multiplier dynamic crowd & risk scaling
-│   │   ├── npcComboScoring.ts  # 4.8s combo window, hitToken dedup & fever charge
-│   │   ├── npcConfig.ts        # 6 physics classes & stage-aware legality rules
-│   │   ├── npcDialogue.ts      # Contextual Japanese/English speech bubbles
-│   │   ├── npcTypes.ts         # Shared NPC & projectile runtime interfaces
-│   │   ├── characterFactory.ts # Procedural 3D player/NPC meshes & detachable gear
-│   │   ├── dailyChallenge.ts   # Deterministic UTC-seeded challenge generator
-│   │   ├── qualityProfile.ts   # Hardware GPU detection & Low/Med/High presets
-│   │   └── textures.ts         # Procedural CanvasTexture generators & cache
+│   │   ├── GameEngine.ts           # Core Three.js loop, camera, player & post-processing
+│   │   ├── bumpingManPlayerAdapter.ts # Stage 1 GLB player loader & costume overrides
+│   │   ├── characterFactory.ts     # Procedural 3D player/NPC meshes & detachable gear
+│   │   ├── dailyChallenge.ts       # Deterministic UTC-seeded challenge generator
+│   │   ├── npcAi.ts                # Lane-weaving, ninja darts, security chaser AI
+│   │   ├── npcAnimation.ts         # Procedural limb gait, slices & ragdoll tumbles
+│   │   ├── npcComboScoring.ts      # 4.8s combo window, hitToken dedup & fever charge
+│   │   ├── npcConfig.ts            # 6 physics classes & stage-aware legality rules
+│   │   ├── npcDensity.ts           # Combo-multiplier dynamic crowd & risk scaling
+│   │   ├── npcDialogue.ts          # Contextual Japanese/English speech bubbles
+│   │   ├── npcPhysics.ts           # Mass-based impulse, bowling chains & camera trauma
+│   │   ├── npcSystem.ts            # Pooled NPC manager, 3-piece slicing & projectiles
+│   │   ├── npcTypes.ts             # Shared NPC & projectile runtime interfaces
+│   │   ├── propDestructionSystem.ts # Shattering station props & debris pooling
+│   │   ├── qualityProfile.ts       # Hardware GPU detection & Low/Med/High presets
+│   │   ├── resourceManifest.ts     # Texture & geometry disposal tracking
+│   │   ├── runnerWorld.ts          # Chunked 3D station builder, ramps & live trains
+│   │   ├── stage1LivingCrowd.ts    # Non-colliding ambient Stage 1 station commuters
+│   │   ├── stage1LivingWorld.ts    # Animated Stage 1 clocks, train doors & boards
+│   │   ├── stage1NpcVisualAdapter.ts # Stage 1 NPC GLB attachment & pool reuse
+│   │   ├── stage1VfxSystem.ts      # Collision bursts, chain streaks, fever & dust VFX
+│   │   └── textures.ts             # Procedural CanvasTexture generators & cache
 │   ├── types/
-│   │   └── game.ts             # Stage definitions, NPC profiles, HUD & settings types
+│   │   └── game.ts                 # Stage definitions, NPC profiles, HUD & settings types
 │   ├── utils/
-│   │   ├── haptics.ts          # Priority-queued Vibration API controller
-│   │   └── storage.ts          # LocalStorage persistence (scores, streaks, settings)
-│   ├── App.tsx                 # Top-level screen router & engine lifecycle bridge
-│   └── main.tsx                # React 19 entry point
-├── .env.example                # Optional environment variable reference
-├── .gitignore                  # Git exclusion rules
-├── index.html                  # Viewport, meta tags & arcade Google Fonts
-├── LICENSE                     # MIT License
-├── package.json                # Dependencies & build scripts
-├── tsconfig.json               # Strict TypeScript compiler configuration
-└── vite.config.ts              # Vite + Tailwind v4 build configuration
+│   │   ├── haptics.ts              # Priority-queued Vibration API controller
+│   │   └── storage.ts              # LocalStorage persistence (scores, streaks, settings)
+│   ├── App.tsx                     # Top-level screen router & engine lifecycle bridge
+│   ├── index.css                   # Tailwind CSS v4 entry stylesheet
+│   └── main.tsx                    # React 19 entry point
+├── AGENTS.md                       # Universal AI coding-agent testing & error-recovery workflow
+├── BumpingMan1.apk                 # Ready-to-install Android APK (debug-signed, API 22+)
+├── bun.lock                        # Locked Bun dependency graph for CI
+├── capacitor.config.json           # Capacitor 6 Android bridge settings
+├── index.html                      # Viewport, meta tags & arcade Google Fonts
+├── LICENSE                         # MIT License
+├── metadata.json                   # App metadata
+├── package.json                    # Dependencies & web/Android build scripts
+├── tsconfig.json                   # Strict TypeScript compiler configuration
+└── vite.config.ts                  # Vite + Tailwind v4 build configuration
 ```
 
 ---
 
-## Quick Start & Verification
+## Quick Start, Testing & Error Recovery
 
 ### Prerequisites
 
-- **Node.js** `>= 20` (CI runs on Node `22`)
-- **npm** (bundled with Node.js) or **Bun**
+- **Node.js** `>= 20` (tested on `22.x`) + **npm** (or **Bun**)
+- **Optional for Android APK**: **Java 17** + **Android SDK 34** (`platforms;android-34`, `build-tools;34.0.0`)
 
-### Local Development
+### 1. Run Locally in Browser
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/<your-username>/bumping-man.git
 cd bumping-man
-
-# 2. Install dependencies
 npm install
-
-# 3. Start the Vite development server on port 3000
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in a WebGL-enabled browser.
+Open **[http://localhost:3000](http://localhost:3000)** in any WebGL-capable browser.
 
-> **Environment Variables Note:** The game runs 100% client-side with zero required API keys or secrets. `.env.example` documents optional host variables (`GEMINI_API_KEY`, `APP_URL`) only for cloud-hosted preview deployments.
+> **Environment Variables Note:** The game runs 100% client-side with zero required API keys or secrets. `.env.example` lists optional host environment variables (`GEMINI_API_KEY`, `APP_URL`) only for cloud-hosted preview deployments.
 
-### Production Build & Typecheck
+### 2. Static Checks & Production Build
 
 ```bash
-# Run strict TypeScript checks (matches CI)
-npm run lint
-
-# Build optimized production bundle into dist/
-npm run build
-
-# Preview production build locally
-npm run preview
+npm run lint          # Runs strict TypeScript compiler check (tsc --noEmit)
+npm run build         # Builds dist/ production bundle
+npm run preview       # Serves dist/ locally for final smoke testing
 ```
+
+If updating dependencies for GitHub Actions CI, always keep `bun.lock` synchronized:
+
+```bash
+bun install && bun install --frozen-lockfile && bun run lint && bun run build
+```
+
+### 3. Real Browser + Screenshot Testing (Recommended Before Pushing)
+
+A green TypeScript or Vite build does not catch runtime WebGL issues, missing `.glb` textures, or mobile HUD overlap. Always test live at `http://localhost:3000` with a headless/headed browser:
+
+```bash
+# Example using playwright-cli while npm run dev is running on port 3000:
+playwright-cli open http://localhost:3000
+playwright-cli resize 1280 720
+playwright-cli screenshot menu-desktop.png
+# Click PLAY STAGE 1 using playwright-cli snapshot ref, test controls, capture gameplay:
+playwright-cli snapshot
+playwright-cli screenshot gameplay-desktop.png
+playwright-cli console
+playwright-cli resize 390 844
+playwright-cli screenshot gameplay-mobile.png
+playwright-cli close-all
+rm -rf .playwright-cli/ *.png
+```
+
+Inspect every captured PNG visually and verify zero uncaught `pageerror` or `404` network requests before committing.
+
+### 4. Fixing Common Errors
+
+- **TypeScript complains about `android/` files**: Verify `tsconfig.json` includes `"exclude": ["dist", "android"]`.
+- **GLB character models fail to load (`404`)**: Verify all 5 `.glb` files are in `public/assets/models/`, run `npm run build`, and for Android run `npm run cap:sync` so `capacitor.config.json` (`"androidScheme": "https"`) serves `/assets/models/*.glb` offline.
+- **CI fails on `bun install --frozen-lockfile`**: Run `bun install` locally and commit the updated `bun.lock`.
+- **Capacitor CLI fails with Node/TS config error**: Keep `@capacitor/*` on `^6.2.0` (works on Node 20–22) and keep configuration in `capacitor.config.json` rather than `.ts`.
+- **APK build fails**: Confirm `java -version` prints Java 17, `ANDROID_HOME` points to your Android SDK with `platforms;android-34` and `build-tools;34.0.0`, and run `chmod +x android/gradlew`.
+
+---
+
+## AI Coding Assistant Workflow (`AGENTS.md`)
+
+All AI coding models working in this repository should read **[`AGENTS.md`](./AGENTS.md)** first. It documents:
+
+- Stage 1 vs. Stages 2–5 isolation boundaries (never break gameplay hitboxes, physics, or combo scoring).
+- Mandatory browser + screenshot verification steps (`1280x720` desktop and `390x844` mobile) and cleanup rules.
+- Full error-recovery playbook for Three.js (`matrixAutoUpdate`, scratch vectors, quality tiers), Vite, Bun CI, Playwright WebGL, and Capacitor Android APK builds.
 
 ---
 

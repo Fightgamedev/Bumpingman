@@ -1,19 +1,30 @@
 # Dependencies
 node_modules/
 
-# Build outputs
+# Web build outputs
 build/
 dist/
 server.js
 *.tsbuildinfo
 
-# Caches & Coverage
+# Caches, Coverage & Playwright temporary outputs
 coverage/
 .vite/
+.playwright-cli/
 
 # Environment files (keep .env.example)
 .env*
 !.env.example
+
+# Android Gradle & generated Capacitor sync copies (keep BumpingMan1.apk & native template config)
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+android/capacitor-cordova-android-plugins/build/
+android/local.properties
+*.jks
+*.keystore
 
 # OS & Editor artifacts
 .DS_Store
@@ -24,4 +35,3 @@ Thumbs.db
 
 # AI Studio internal workspace artifacts
 .aistudio/
-

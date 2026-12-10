@@ -25,6 +25,8 @@ const NPC_VOICE_PROFILES: Record<NpcArchetype, NpcVoiceProfile> = {
   station_staff: { gender: 'male', basePitch: 0.96, baseRate: 1.2, formantPitchHz: 190, syllableCount: 4 },
   security_guard: { gender: 'male', basePitch: 0.78, baseRate: 1.16, formantPitchHz: 145, syllableCount: 3 },
   delivery_worker: { gender: 'male', basePitch: 0.92, baseRate: 1.22, formantPitchHz: 175, syllableCount: 3 },
+  angry_commuter: { gender: 'male', basePitch: 0.82, baseRate: 1.32, formantPitchHz: 162, syllableCount: 4 },
+  comedian: { gender: 'neutral', basePitch: 1.34, baseRate: 1.34, formantPitchHz: 285, syllableCount: 4 },
 };
 
 const VOWEL_FORMANTS: [number, number, number][] = [
