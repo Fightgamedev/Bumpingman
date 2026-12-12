@@ -1,25 +1,78 @@
 apply plugin: 'com.android.application'
 
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file('keystore.properties')
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
+def releaseStorePath = System.getenv('ANDROID_KEYSTORE_PATH') ?: keystoreProps.getProperty('storeFile')
+def releaseStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: keystoreProps.getProperty('storePassword')
+def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS') ?: keystoreProps.getProperty('keyAlias')
+def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD') ?: keystoreProps.getProperty('keyPassword')
+
+def releaseStoreFileObj = releaseStorePath ? file(releaseStorePath) : null
+if (releaseStoreFileObj != null && !releaseStoreFileObj.exists() && releaseStorePath) {
+    releaseStoreFileObj = rootProject.file(releaseStorePath)
+}
+
+def hasReleaseSigning = Boolean.valueOf(
+    releaseStoreFileObj != null &&
+    releaseStoreFileObj.exists() &&
+    releaseStorePassword != null && !releaseStorePassword.trim().isEmpty() &&
+    releaseKeyAlias != null && !releaseKeyAlias.trim().isEmpty() &&
+    releaseKeyPassword != null && !releaseKeyPassword.trim().isEmpty()
+)
+
+def requireReleaseSigning = (project.findProperty('requireReleaseSigning') ?: System.getenv('REQUIRE_RELEASE_SIGNING') ?: 'false').toString().toBoolean()
+
 android {
-    namespace "com.bumpingman.arcade"
-    compileSdk rootProject.ext.compileSdkVersion
+    namespace = "com.bumpingman.arcade"
+    compileSdk = rootProject.ext.compileSdkVersion
+
     defaultConfig {
         applicationId "com.bumpingman.arcade"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
-        versionName "1.0"
+        versionName "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        aaptOptions {
-             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
-             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
-            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+
+    androidResources {
+         // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+         // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+        ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile releaseStoreFileObj
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
         }
     }
+
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            } else if (requireReleaseSigning) {
+                throw new GradleException(
+                    "Release signing credentials missing. Configure ANDROID_KEYSTORE_PATH/PASSWORD/ALIAS/KEY_PASSWORD or android/keystore.properties before building a signed release."
+                )
+            }
         }
     }
 }

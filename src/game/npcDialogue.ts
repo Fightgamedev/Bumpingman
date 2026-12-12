@@ -14,7 +14,7 @@ export const NPC_DIALOGUE: Record<NpcArchetype, ArchetypeDialoguePool> = {
   salaryman: {
     near: [
       { jp: '次の会議、間に合うかな…', gloss: 'Will I make the meeting...' },
-      { jp: 'Suicaどこに入れたっけ…', gloss: 'Where did I put my Suica?' },
+      { jp: 'スイカどこに入れたっけ…', gloss: 'Where did I put my Suica?' },
       { jp: '山手線、混んでるな…', gloss: 'Yamanote Line is packed...' },
     ],
     bump: [
@@ -27,7 +27,7 @@ export const NPC_DIALOGUE: Record<NpcArchetype, ArchetypeDialoguePool> = {
     near: [
       { jp: '♪ ノリノリ〜 ♪', gloss: 'Vibing to beats~' },
       { jp: 'えっ、この曲神じゃん', gloss: 'Yo, this track slaps...' },
-      { jp: '音量MAXで聞こえね〜', gloss: "Volume max, can't hear..." },
+      { jp: '音量全開で聞こえね〜', gloss: "Volume max, can't hear..." },
     ],
     bump: [
       { jp: 'うぉっ！ヘッドホンが！', gloss: 'Whoa! My headphones!' },
@@ -49,7 +49,7 @@ export const NPC_DIALOGUE: Record<NpcArchetype, ArchetypeDialoguePool> = {
   },
   sleeping_salaryman: {
     near: [
-      { jp: 'Zzz…あと5分…Zzz', gloss: 'Zzz... 5 more mins...' },
+      { jp: 'ぐぅぐぅ…あと五分…むにゃ…', gloss: 'Zzz... 5 more mins...' },
       { jp: 'むにゃ…終電どこ…', gloss: 'Mumble... last train...' },
       { jp: 'ふぁ〜…徹夜明けキツ…', gloss: 'Yawn... pulled an all-nighter...' },
     ],
@@ -200,14 +200,14 @@ const SITUATIONAL_BUMP_DIALOGUE: Record<
   school_kid: {
     salaryman: [
       { jp: 'わっ！可愛い女子高生だっ！', gloss: 'Whoa! Cute schoolgirl!!' },
-      { jp: 'ごめんねJKちゃん、痛くない？', gloss: 'Sorry, schoolgirl-chan!' },
+      { jp: 'ごめんね女子高生ちゃん、痛くない？', gloss: 'Sorry, schoolgirl-chan!' },
     ],
     headphone_guy: [
       { jp: 'えっ、原宿アイドル！？超カワイイ！', gloss: 'Harajuku idol?! So kawaii!' },
       { jp: 'うおっ、リボンがキラキラしてる！', gloss: 'Whoa, sparkling ribbons!' },
     ],
     tourist: [
-      { jp: 'SO KAWAII!! チェキ撮りたい〜！', gloss: 'SO KAWAII!! Photo please~!' },
+      { jp: 'かわいすぎ！！写真撮りたい〜！', gloss: 'SO KAWAII!! Photo please~!' },
       { jp: 'ワオ！カワイイ少女にぶつかった！', gloss: 'Wow! Kawaii girl dash!' },
     ],
     sleeping_salaryman: [
@@ -252,7 +252,7 @@ const SITUATIONAL_BUMP_DIALOGUE: Record<
       { jp: '侍のふんどし丸見えで草！！', gloss: 'Bro is swinging steel in polka-dot undies!!' },
     ],
     tourist: [
-      { jp: 'OH MY GOD!! 3-PIECE HUMAN SUSHI!!', gloss: '3-Piece Human Bento Chop!!' },
+      { jp: 'なんじゃこりゃ！！人間三枚おろしだー！！', gloss: '3-Piece Human Bento Chop!!' },
       { jp: 'ワオ！頭だけ遠くに転がってくー！！', gloss: 'Whoa! His head is rolling away by itself!!' },
     ],
     sleeping_salaryman: [
@@ -306,7 +306,7 @@ const SITUATIONAL_BUMP_DIALOGUE: Record<
       { jp: 'うぉっ！千鳥足アタックきたー！', gloss: 'Whoa! Staggering drunk tackle!!' },
     ],
     tourist: [
-      { jp: 'OH! DRUNK OSAKA SALARYMAN!!', gloss: 'Classic Osaka drunk salaryman!!' },
+      { jp: 'うわっ！大阪の酔っぱらいおじさんだ！！', gloss: 'Classic Osaka drunk salaryman!!' },
       { jp: 'ワオ！道頓堀名物・酔っぱらいスピン！', gloss: 'Whoa! Dotonbori dizzy spin!!' },
     ],
     sleeping_salaryman: [
@@ -351,10 +351,10 @@ const SITUATIONAL_BUMP_DIALOGUE: Record<
     ],
     headphone_guy: [
       { jp: 'マジかよ！人間ブルドーザー来たー！！', gloss: 'No way! A human bulldozer!!' },
-      { jp: 'NFL並みのハードヒットだぜ！！', gloss: 'Hardest hit since the NFL!!' },
+      { jp: 'プロ並みのハードヒットだぜ！！', gloss: 'Hardest hit since the NFL!!' },
     ],
     tourist: [
-      { jp: 'OH MY GOD! TOUCHDOWN IN SHIBUYA!!', gloss: 'Touchdown in Shibuya!!' },
+      { jp: 'うおーっ！渋谷で大突進だー！！', gloss: 'Touchdown in Shibuya!!' },
       { jp: 'アメリカン・パワー半端ないって！！', gloss: 'American power is unstoppable!!' },
     ],
     sleeping_salaryman: [

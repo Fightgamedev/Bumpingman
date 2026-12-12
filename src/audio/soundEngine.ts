@@ -2136,129 +2136,210 @@ class SoundEngine {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.sfxVolume <= 0.01) return;
     const now = this.ctx.currentTime;
+    const pitchBoost = Math.min(1.18, 1 + Math.max(0, combo - 1) * 0.018);
 
-    // Sharp steel slice noise transient
-    this.playImpactNoise(0.14, 2400, 0.24);
+    // 1) Razor air-slice wind whoosh: fast resonant bandpass sweep + crisp edge hiss
+    const sliceDur = 0.135;
+    const noiseLen = Math.max(1, Math.floor(this.ctx.sampleRate * sliceDur));
+    const noiseBuf = this.ctx.createBuffer(1, noiseLen, this.ctx.sampleRate);
+    const noiseData = noiseBuf.getChannelData(0);
+    for (let i = 0; i < noiseLen; i++) {
+      const env = Math.sin(Math.PI * Math.min(1, i / (noiseLen * 0.88)));
+      noiseData[i] = (Math.random() * 2 - 1) * env;
+    }
 
-    // Metallic katana ring harmonic
-    const blade = this.ctx.createOscillator();
-    const bladeGain = this.ctx.createGain();
-    blade.type = 'triangle';
-    const baseFreq = Math.min(2600, 1480 + combo * 55);
-    blade.frequency.setValueAtTime(baseFreq, now);
-    blade.frequency.exponentialRampToValueAtTime(baseFreq * 1.38, now + 0.07);
-    blade.frequency.exponentialRampToValueAtTime(baseFreq * 0.85, now + 0.22);
-    bladeGain.gain.setValueAtTime(0.001, now);
-    bladeGain.gain.linearRampToValueAtTime(0.24, now + 0.012);
-    bladeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-    blade.connect(bladeGain);
-    bladeGain.connect(this.sfxGain);
-    blade.start(now);
-    blade.stop(now + 0.25);
+    const airSrc = this.ctx.createBufferSource();
+    airSrc.buffer = noiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 2.2;
+    bp.frequency.setValueAtTime(420, now);
+    bp.frequency.exponentialRampToValueAtTime(3100 * pitchBoost, now + 0.042);
+    bp.frequency.exponentialRampToValueAtTime(880, now + sliceDur);
 
-    // Deep impact thud for split
-    const thud = this.ctx.createOscillator();
-    const thudGain = this.ctx.createGain();
-    thud.type = 'sine';
-    thud.frequency.setValueAtTime(140, now + 0.02);
-    thud.frequency.exponentialRampToValueAtTime(42, now + 0.16);
-    thudGain.gain.setValueAtTime(0.28, now + 0.02);
-    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
-    thud.connect(thudGain);
-    thudGain.connect(this.sfxGain);
-    thud.start(now + 0.02);
-    thud.stop(now + 0.18);
+    const airGain = this.ctx.createGain();
+    airGain.gain.setValueAtTime(0.001, now);
+    airGain.gain.linearRampToValueAtTime(0.32, now + 0.016);
+    airGain.gain.exponentialRampToValueAtTime(0.001, now + sliceDur);
+
+    airSrc.connect(bp);
+    bp.connect(airGain);
+    airGain.connect(this.sfxGain);
+    airSrc.start(now);
+    airSrc.stop(now + sliceDur + 0.01);
+
+    // High blade-edge air hiss
+    const edgeSrc = this.ctx.createBufferSource();
+    edgeSrc.buffer = noiseBuf;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(3400, now);
+    hp.frequency.exponentialRampToValueAtTime(6200, now + 0.06);
+    const edgeGain = this.ctx.createGain();
+    edgeGain.gain.setValueAtTime(0.001, now);
+    edgeGain.gain.linearRampToValueAtTime(0.18, now + 0.012);
+    edgeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    edgeSrc.connect(hp);
+    hp.connect(edgeGain);
+    edgeGain.connect(this.sfxGain);
+    edgeSrc.start(now);
+    edgeSrc.stop(now + 0.11);
+
+    // 2) Brief cold-steel FM scabbard/edge whisper (short 90ms decay, no lingering bell tone)
+    const carrier = this.ctx.createOscillator();
+    const mod = this.ctx.createOscillator();
+    const modGain = this.ctx.createGain();
+    const steelFilter = this.ctx.createBiquadFilter();
+    const steelGain = this.ctx.createGain();
+
+    carrier.type = 'sine';
+    carrier.frequency.setValueAtTime(3150 * pitchBoost, now);
+    carrier.frequency.exponentialRampToValueAtTime(2200 * pitchBoost, now + 0.085);
+
+    mod.type = 'triangle';
+    mod.frequency.setValueAtTime(1140, now);
+    modGain.gain.setValueAtTime(920, now);
+    modGain.gain.exponentialRampToValueAtTime(35, now + 0.065);
+
+    steelFilter.type = 'bandpass';
+    steelFilter.frequency.setValueAtTime(2800 * pitchBoost, now);
+    steelFilter.Q.value = 3.2;
+
+    steelGain.gain.setValueAtTime(0.001, now);
+    steelGain.gain.linearRampToValueAtTime(0.12, now + 0.006);
+    steelGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    mod.connect(modGain);
+    modGain.connect(carrier.frequency);
+    carrier.connect(steelFilter);
+    steelFilter.connect(steelGain);
+    steelGain.connect(this.sfxGain);
+
+    mod.start(now);
+    carrier.start(now);
+    mod.stop(now + 0.095);
+    carrier.stop(now + 0.095);
+
+    // 3) Subtle wrist-snap kinetic low push (lightweight swing feel)
+    const snap = this.ctx.createOscillator();
+    const snapGain = this.ctx.createGain();
+    snap.type = 'sine';
+    snap.frequency.setValueAtTime(175, now);
+    snap.frequency.exponentialRampToValueAtTime(56, now + 0.055);
+    snapGain.gain.setValueAtTime(0.14, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    snap.connect(snapGain);
+    snapGain.connect(this.sfxGain);
+    snap.start(now);
+    snap.stop(now + 0.065);
   }
 
   public playSamuraiShingClash(combo = 1, isHeavy = false): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.sfxVolume <= 0.01) return;
     const now = this.ctx.currentTime;
-    const pitchBoost = Math.min(1.26, 1 + Math.max(0, combo - 1) * 0.025);
+    const pitchBoost = Math.min(1.2, 1 + Math.max(0, combo - 1) * 0.02);
 
-    // 1) Crisp "shhh-" steel scrape noise transient through sweeping highpass filter
-    const noiseDur = isHeavy ? 0.17 : 0.13;
-    const noiseLen = Math.max(1, Math.floor(this.ctx.sampleRate * noiseDur));
-    const noiseBuf = this.ctx.createBuffer(1, noiseLen, this.ctx.sampleRate);
-    const noiseData = noiseBuf.getChannelData(0);
-    for (let i = 0; i < noiseLen; i++) {
-      noiseData[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / noiseLen, 1.4);
+    // 1) Crisp "ZAN!" razor shear burst (split mid-snap + high-speed steel slice)
+    const shearDur = isHeavy ? 0.155 : 0.12;
+    const shearLen = Math.max(1, Math.floor(this.ctx.sampleRate * shearDur));
+    const shearBuf = this.ctx.createBuffer(1, shearLen, this.ctx.sampleRate);
+    const shearData = shearBuf.getChannelData(0);
+    for (let i = 0; i < shearLen; i++) {
+      shearData[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / shearLen, 1.55);
     }
-    const noiseSrc = this.ctx.createBufferSource();
-    noiseSrc.buffer = noiseBuf;
-    const hpFilter = this.ctx.createBiquadFilter();
-    hpFilter.type = 'highpass';
-    hpFilter.Q.value = 2.4;
-    hpFilter.frequency.setValueAtTime(3200, now);
-    hpFilter.frequency.exponentialRampToValueAtTime(7400, now + 0.09);
-    const noiseGain = this.ctx.createGain();
-    noiseGain.gain.setValueAtTime(0.001, now);
-    noiseGain.gain.linearRampToValueAtTime(isHeavy ? 0.3 : 0.23, now + 0.006);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + noiseDur);
-    noiseSrc.connect(hpFilter);
-    hpFilter.connect(noiseGain);
-    noiseGain.connect(this.sfxGain);
-    noiseSrc.start(now);
-    noiseSrc.stop(now + noiseDur + 0.01);
 
-    // 2) Sharp metallic clash bite via bandpass-filtered sawtooth
-    const bite = this.ctx.createOscillator();
-    const biteFilter = this.ctx.createBiquadFilter();
-    const biteGain = this.ctx.createGain();
-    bite.type = 'sawtooth';
-    bite.frequency.setValueAtTime(1960 * pitchBoost, now);
-    bite.frequency.exponentialRampToValueAtTime(1420 * pitchBoost, now + 0.075);
-    biteFilter.type = 'bandpass';
-    biteFilter.frequency.setValueAtTime(2250 * pitchBoost, now);
-    biteFilter.Q.value = 5.2;
-    biteGain.gain.setValueAtTime(0.001, now);
-    biteGain.gain.linearRampToValueAtTime(isHeavy ? 0.24 : 0.19, now + 0.005);
-    biteGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-    bite.connect(biteFilter);
-    biteFilter.connect(biteGain);
-    biteGain.connect(this.sfxGain);
-    bite.start(now);
-    bite.stop(now + 0.12);
+    // Sharp mid-range cut snap
+    const cutSnapSrc = this.ctx.createBufferSource();
+    cutSnapSrc.buffer = shearBuf;
+    const snapBp = this.ctx.createBiquadFilter();
+    snapBp.type = 'bandpass';
+    snapBp.frequency.setValueAtTime(1550, now);
+    snapBp.Q.value = 1.5;
+    const snapNoiseGain = this.ctx.createGain();
+    snapNoiseGain.gain.setValueAtTime(isHeavy ? 0.34 : 0.26, now);
+    snapNoiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    cutSnapSrc.connect(snapBp);
+    snapBp.connect(snapNoiseGain);
+    snapNoiseGain.connect(this.sfxGain);
+    cutSnapSrc.start(now);
+    cutSnapSrc.stop(now + 0.065);
 
-    // 3) Layered inharmonic steel partials for unmistakable "SHING!" ring
-    const ringDur = isHeavy ? 0.42 : 0.34;
-    const partials: Array<{ freq: number; amp: number; type: OscillatorType }> = [
-      { freq: 2420, amp: 0.14, type: 'triangle' },
-      { freq: 2444, amp: 0.12, type: 'sine' },
-      { freq: 3690, amp: 0.11, type: 'sine' },
-      { freq: 4930, amp: 0.085, type: 'sine' },
-      { freq: 6260, amp: 0.06, type: 'sine' },
+    // Fast sweeping razor edge tear
+    const edgeSrc = this.ctx.createBufferSource();
+    edgeSrc.buffer = shearBuf;
+    const edgeBp = this.ctx.createBiquadFilter();
+    edgeBp.type = 'bandpass';
+    edgeBp.Q.value = 2.6;
+    edgeBp.frequency.setValueAtTime(5200 * pitchBoost, now);
+    edgeBp.frequency.exponentialRampToValueAtTime(1750, now + shearDur);
+    const edgeGain = this.ctx.createGain();
+    edgeGain.gain.setValueAtTime(0.001, now);
+    edgeGain.gain.linearRampToValueAtTime(isHeavy ? 0.32 : 0.25, now + 0.005);
+    edgeGain.gain.exponentialRampToValueAtTime(0.001, now + shearDur);
+    edgeSrc.connect(edgeBp);
+    edgeBp.connect(edgeGain);
+    edgeGain.connect(this.sfxGain);
+    edgeSrc.start(now);
+    edgeSrc.stop(now + shearDur + 0.01);
+
+    // 2) Authentic cold-steel beam partials (short inharmonic FM transient, NOT a long bell chime)
+    const steelDur = isHeavy ? 0.175 : 0.135;
+    const steelHp = this.ctx.createBiquadFilter();
+    steelHp.type = 'highpass';
+    steelHp.frequency.value = 1150;
+    steelHp.connect(this.sfxGain);
+
+    const beamCarriers = [
+      { freq: 1210, modFreq: 530, modDepth: 680, amp: 0.13 },
+      { freq: 3320, modFreq: 910, modDepth: 520, amp: 0.095 },
+      { freq: 6390, modFreq: 1470, modDepth: 340, amp: 0.055 },
     ];
-    partials.forEach((p) => {
-      if (!this.ctx || !this.sfxGain) return;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      const f = p.freq * pitchBoost;
-      osc.type = p.type;
-      osc.frequency.setValueAtTime(f * 0.92, now);
-      osc.frequency.exponentialRampToValueAtTime(f * 1.03, now + 0.024);
-      osc.frequency.exponentialRampToValueAtTime(f * 0.985, now + ringDur);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(p.amp * (isHeavy ? 1.15 : 1), now + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + ringDur);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + ringDur + 0.02);
+    beamCarriers.forEach((b, idx) => {
+      if (!this.ctx) return;
+      const c = this.ctx.createOscillator();
+      const m = this.ctx.createOscillator();
+      const mg = this.ctx.createGain();
+      const g = this.ctx.createGain();
+
+      const cf = b.freq * pitchBoost;
+      c.type = 'sine';
+      c.frequency.setValueAtTime(cf, now);
+      c.frequency.exponentialRampToValueAtTime(cf * 0.96, now + steelDur);
+
+      m.type = 'triangle';
+      m.frequency.setValueAtTime(b.modFreq * pitchBoost, now);
+      mg.gain.setValueAtTime(b.modDepth, now);
+      mg.gain.exponentialRampToValueAtTime(18, now + 0.055);
+
+      const modeDur = steelDur * (idx === 0 ? 1 : idx === 1 ? 0.85 : 0.68);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(b.amp * (isHeavy ? 1.18 : 1), now + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.001, now + modeDur);
+
+      m.connect(mg);
+      mg.connect(c.frequency);
+      c.connect(g);
+      g.connect(steelHp);
+
+      m.start(now);
+      c.start(now);
+      m.stop(now + modeDur + 0.01);
+      c.stop(now + modeDur + 0.01);
     });
 
-    // 4) Grounded impact thump so physical collisions feel weighty
+    // 3) Punchy physical clean-cut body thump so slices hit hard
     const thud = this.ctx.createOscillator();
     const thudGain = this.ctx.createGain();
     thud.type = 'sine';
-    thud.frequency.setValueAtTime(isHeavy ? 155 : 138, now + 0.01);
-    thud.frequency.exponentialRampToValueAtTime(42, now + 0.16);
-    thudGain.gain.setValueAtTime(isHeavy ? 0.32 : 0.24, now + 0.01);
-    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    thud.frequency.setValueAtTime(isHeavy ? 178 : 152, now + 0.006);
+    thud.frequency.exponentialRampToValueAtTime(40, now + 0.13);
+    thudGain.gain.setValueAtTime(isHeavy ? 0.34 : 0.25, now + 0.006);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
     thud.connect(thudGain);
     thudGain.connect(this.sfxGain);
-    thud.start(now + 0.01);
-    thud.stop(now + 0.18);
+    thud.start(now + 0.006);
+    thud.stop(now + 0.15);
   }
 
   public playShurikenThrow(): void {
@@ -2304,23 +2385,69 @@ class SoundEngine {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.sfxVolume <= 0.01) return;
     const now = this.ctx.currentTime;
-    // Bright metallic anime parry KANG!
-    [1980, 2960, 3950].forEach((freq, i) => {
+
+    // 1) Crisp steel-on-steel spark impact noise
+    this.playImpactNoise(0.065, 3400, 0.22);
+
+    // 2) Authentic inharmonic FM katana parry clang (KANG!) without cartoony pitch bends
+    const parrySpecs = [
+      { freq: 2180, modFreq: 890, modDepth: 760, amp: 0.14, dur: 0.19 },
+      { freq: 3820, modFreq: 1310, modDepth: 480, amp: 0.095, dur: 0.16 },
+      { freq: 6140, modFreq: 1840, modDepth: 320, amp: 0.055, dur: 0.12 },
+    ];
+    parrySpecs.forEach((p) => {
       if (!this.ctx || !this.sfxGain) return;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = i === 0 ? 'triangle' : 'sine';
-      osc.frequency.setValueAtTime(freq, now);
-      osc.frequency.exponentialRampToValueAtTime(freq * 1.12, now + 0.05);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.96, now + 0.24);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.16 / (i + 1), now + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.26);
+      const c = this.ctx.createOscillator();
+      const m = this.ctx.createOscillator();
+      const mg = this.ctx.createGain();
+      const g = this.ctx.createGain();
+
+      c.type = 'sine';
+      c.frequency.setValueAtTime(p.freq, now);
+      c.frequency.exponentialRampToValueAtTime(p.freq * 0.97, now + p.dur);
+
+      m.type = 'triangle';
+      m.frequency.setValueAtTime(p.modFreq, now);
+      mg.gain.setValueAtTime(p.modDepth, now);
+      mg.gain.exponentialRampToValueAtTime(15, now + 0.05);
+
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(p.amp, now + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.001, now + p.dur);
+
+      m.connect(mg);
+      mg.connect(c.frequency);
+      c.connect(g);
+      g.connect(this.sfxGain);
+
+      m.start(now);
+      c.start(now);
+      m.stop(now + p.dur + 0.01);
+      c.stop(now + p.dur + 0.01);
     });
+
+    // 3) Subtle deflected projectile spin-away zip
+    const zipLen = Math.floor(this.ctx.sampleRate * 0.085);
+    const zipBuf = this.ctx.createBuffer(1, zipLen, this.ctx.sampleRate);
+    const zipData = zipBuf.getChannelData(0);
+    for (let i = 0; i < zipLen; i++) {
+      zipData[i] = (Math.random() * 2 - 1) * (1 - i / zipLen);
+    }
+    const zipSrc = this.ctx.createBufferSource();
+    zipSrc.buffer = zipBuf;
+    const zipBp = this.ctx.createBiquadFilter();
+    zipBp.type = 'bandpass';
+    zipBp.Q.value = 3.6;
+    zipBp.frequency.setValueAtTime(1950, now + 0.015);
+    zipBp.frequency.exponentialRampToValueAtTime(580, now + 0.095);
+    const zipGain = this.ctx.createGain();
+    zipGain.gain.setValueAtTime(0.12, now + 0.015);
+    zipGain.gain.exponentialRampToValueAtTime(0.001, now + 0.098);
+    zipSrc.connect(zipBp);
+    zipBp.connect(zipGain);
+    zipGain.connect(this.sfxGain);
+    zipSrc.start(now + 0.015);
+    zipSrc.stop(now + 0.1);
   }
 
   public playKawaiiBump(combo = 1): void {

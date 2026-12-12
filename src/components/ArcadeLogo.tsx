@@ -16,7 +16,6 @@ export const ArcadeLogo: React.FC<ArcadeLogoProps> = ({ compact = false }) => {
             ぶつかり男
           </span>
         </div>
-        {/* Mini Tokyo Tower SVG */}
         <svg
           width="22"
           height="34"
@@ -34,54 +33,49 @@ export const ArcadeLogo: React.FC<ArcadeLogoProps> = ({ compact = false }) => {
   }
 
   return (
-    <div className="relative inline-flex items-center gap-3 sm:gap-4 select-none">
+    <div className="relative inline-flex items-center justify-center gap-2 sm:gap-4 select-none">
       <div className="flex flex-col items-center text-center leading-none">
         <div className="relative">
-          <h1 className="font-arcade text-5xl sm:text-7xl md:text-8xl tracking-wide bg-gradient-to-b from-yellow-300 via-amber-400 to-orange-500 bg-clip-text text-transparent drop-shadow-[0_5px_0_#0f172a]">
+          <h1 className="font-arcade text-[42px] leading-[0.9] sm:text-6xl md:text-7xl [@media(max-height:700px)]:text-[36px] tracking-wide -skew-x-6 bg-gradient-to-b from-yellow-200 via-amber-400 to-orange-500 bg-clip-text text-transparent drop-shadow-[0_4px_0_#090d16]">
             BUMPING MAN
           </h1>
-          {/* Solid stroke layer behind gradient for crisp comic edge */}
           <span
             aria-hidden="true"
-            className="font-arcade text-5xl sm:text-7xl md:text-8xl tracking-wide text-amber-400 arcade-stroke absolute inset-0 -z-10"
+            className="font-arcade text-[42px] leading-[0.9] sm:text-6xl md:text-7xl [@media(max-height:700px)]:text-[36px] tracking-wide -skew-x-6 text-amber-400 arcade-stroke absolute inset-0 -z-10"
           >
             BUMPING MAN
           </span>
         </div>
-        <div className="mt-1 flex items-center gap-2">
-          <span className="font-hud text-xl sm:text-3xl font-black text-white arcade-stroke tracking-[0.18em]">
+
+        {/* Speed-line arcade subtitle */}
+        <div className="mt-0.5 sm:mt-1 flex items-center justify-center gap-2 sm:gap-3 drop-shadow-[0_2px_10px_rgba(2,6,23,0.95)]">
+          <span
+            aria-hidden="true"
+            className="h-[2px] w-7 sm:w-12 bg-gradient-to-r from-transparent via-sky-300 to-white rounded-full"
+          />
+          <span className="font-hud text-base sm:text-2xl [@media(max-height:700px)]:text-sm font-black italic text-white arcade-stroke-sm tracking-[0.2em]">
             ぶつかり男
           </span>
-          {/* Running silhouette icon */}
-          <svg
-            width="34"
-            height="34"
-            viewBox="0 0 40 40"
-            className="drop-shadow-[0_2px_0_#ffffff]"
+          <span
             aria-hidden="true"
-          >
-            <circle cx="24" cy="7" r="4.2" fill="#0f172a" />
-            <path
-              d="M17 14 L26 12 L31 18 L27 21 L23 17 L19 23 L26 28 L23 36 L19 35 L21 29 L14 25 L10 32 L6 30 L12 20 Z"
-              fill="#0f172a"
-            />
-          </svg>
+            className="h-[2px] w-7 sm:w-12 bg-gradient-to-l from-transparent via-sky-300 to-white rounded-full"
+          />
         </div>
       </div>
 
-      {/* Tokyo Tower Emblem */}
+      {/* Tokyo Tower Arcade Emblem */}
       <svg
-        width="54"
-        height="88"
+        width="30"
+        height="48"
         viewBox="0 0 48 80"
-        className="shrink-0 hidden sm:block drop-shadow-[0_4px_0_#0f172a]"
+        className="shrink-0 sm:w-[44px] sm:h-[72px] [@media(max-height:700px)]:w-[24px] [@media(max-height:700px)]:h-[40px] drop-shadow-[0_3px_8px_rgba(56,189,248,0.45)]"
         aria-hidden="true"
       >
-        <path d="M24 2 L27 20 L21 20 Z" fill="#ef4444" stroke="#0f172a" strokeWidth="2" />
-        <path d="M20 20 L28 20 L31 44 L17 44 Z" fill="#ffffff" stroke="#0f172a" strokeWidth="2" />
-        <rect x="15" y="29" width="18" height="6" rx="1" fill="#ef4444" stroke="#0f172a" strokeWidth="2" />
-        <path d="M16 44 L32 44 L42 76 L31 76 L24 58 L17 76 L6 76 Z" fill="#ef4444" stroke="#0f172a" strokeWidth="2" />
-        <rect x="13" y="48" width="22" height="5" rx="1" fill="#ffffff" stroke="#0f172a" strokeWidth="1.5" />
+        <path d="M24 2 L27 20 L21 20 Z" fill="#f43f5e" stroke="#090d16" strokeWidth="2" />
+        <path d="M20 20 L28 20 L31 44 L17 44 Z" fill="#f8fafc" stroke="#090d16" strokeWidth="2" />
+        <rect x="15" y="29" width="18" height="6" rx="1" fill="#f43f5e" stroke="#090d16" strokeWidth="2" />
+        <path d="M16 44 L32 44 L42 76 L31 76 L24 58 L17 76 L6 76 Z" fill="#f43f5e" stroke="#090d16" strokeWidth="2" />
+        <rect x="13" y="48" width="22" height="5" rx="1" fill="#fbbf24" stroke="#090d16" strokeWidth="1.5" />
       </svg>
     </div>
   );

@@ -78,11 +78,11 @@ class NpcVoiceSfxManager {
     }
 
     this.jaFemaleVoice =
-      jaVoices.find((v) => /nanami|kyoko|haruka|ayumi|sayaka|female/i.test(v.name)) ||
+      jaVoices.find((v) => /nanami|kyoko|haruka|ayumi|sayaka|o-ren|female/i.test(v.name)) ||
       jaVoices[0];
     this.jaMaleVoice =
-      jaVoices.find((v) => /otoya|keita|ichiro|male/i.test(v.name)) ||
-      jaVoices[0];
+      jaVoices.find((v) => /otoya|keita|ichiro|hattori|male/i.test(v.name)) ||
+      jaVoices[jaVoices.length > 1 ? jaVoices.length - 1 : 0];
     this.jaFallbackVoice =
       jaVoices.find((v) => /google|nanami|kyoko|otoya|haruka/i.test(v.name)) ||
       jaVoices[0];
@@ -91,7 +91,7 @@ class NpcVoiceSfxManager {
   /**
    * Plays a situational voice reaction & character-flavored SFX cue from an NPC
    * based on both the NPC archetype and the player's active character
-   * (cute Kawaii Schoolgirl, stoic Samurai, or classic Bumping Man).
+   * (cute Kawaii Schoolgirl, stoic Samurai, Drunk Salaryman, or classic Bumping Man).
    */
   public playNpcBumpReaction(
     archetype: NpcArchetype,
@@ -102,7 +102,7 @@ class NpcVoiceSfxManager {
     if (!this.enabled || this.volume <= 0.01) return;
 
     const nowMs = performance.now();
-    // Yield to high-priority combo milestone voice-overs for 1.3s so announcements stay crisp
+    // Yield to high-priority combo milestone / hero voice-overs for 1.3s so main character voice stays crisp
     if (!isHazardOrFoul && nowMs - voiceOverEngine.getLastPlayedAt() < 1300) {
       this.playCharacterReactionStinger(playerCharacterId, isHazardOrFoul);
       return;
@@ -123,19 +123,23 @@ class NpcVoiceSfxManager {
 
     if (playerCharacterId === 'school_kid') {
       // Cute/flustered upbeat energy around Kawaii Schoolgirl
-      pitch = Math.min(1.85, pitch + 0.14);
-      rate = Math.min(1.42, rate * 1.05);
-      formantHz *= 1.14;
+      pitch = Math.min(1.85, pitch + 0.16);
+      rate = Math.min(1.38, rate * 1.05);
+      formantHz *= 1.15;
     } else if (playerCharacterId === 'samurai') {
       // Stoic, dramatic Edo weight around the Samurai
-      pitch = Math.max(0.6, pitch - 0.12);
-      rate = Math.max(0.86, rate * 0.93);
-      formantHz *= 0.86;
+      pitch = Math.max(0.58, pitch - 0.18);
+      rate = Math.max(0.84, rate * 0.9);
+      formantHz *= 0.82;
     } else if (playerCharacterId === 'drunk_salaryman') {
-      // Comedic Osaka flustered energy around the staggering Drunk Salaryman
-      pitch = Math.min(1.65, pitch * 1.06);
-      rate = Math.min(1.4, rate * 1.08);
-      formantHz *= 1.05;
+      // Tipsy Osaka flustered energy around the staggering Drunk Salaryman
+      pitch = Math.max(0.76, pitch * 0.92);
+      rate = Math.max(0.82, rate * 0.92);
+      formantHz *= 0.95;
+    } else if (playerCharacterId === 'american_gaijin') {
+      pitch = Math.max(0.72, pitch * 0.88);
+      rate = Math.min(1.3, rate * 1.02);
+      formantHz *= 0.9;
     }
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -151,7 +155,7 @@ class NpcVoiceSfxManager {
         try {
           const utter = new SpeechSynthesisUtterance(line.jp);
           utter.voice = chosenVoice;
-          utter.lang = chosenVoice.lang || 'ja-JP';
+          utter.lang = 'ja-JP';
           utter.pitch = pitch;
           utter.rate = rate;
           utter.volume = Math.min(1, this.volume * 0.88);
@@ -287,23 +291,49 @@ class NpcVoiceSfxManager {
       playerCharacterId === 'school_kid'
         ? 1.18
         : playerCharacterId === 'samurai'
-          ? 0.88
+          ? 0.85
           : playerCharacterId === 'drunk_salaryman'
-            ? 0.94
+            ? 0.84
             : 1.05;
 
+    const formantShift =
+      playerCharacterId === 'school_kid'
+        ? 1.16
+        : playerCharacterId === 'samurai'
+          ? 0.82
+          : playerCharacterId === 'drunk_salaryman'
+            ? 0.92
+            : 1.0;
+
     for (let s = 0; s < syllableCount; s++) {
-      const dur = playerCharacterId === 'samurai' ? 0.11 : 0.085;
+      const dur =
+        playerCharacterId === 'samurai'
+          ? 0.115
+          : playerCharacterId === 'drunk_salaryman'
+            ? 0.11
+            : 0.085;
       const start = cursor;
       const end = start + dur;
       const [f1, f2, f3] =
         VOWEL_FORMANTS[(s + Math.floor(Math.random() * 5)) % VOWEL_FORMANTS.length];
-      const freq = baseHz * (1 + s * 0.08);
+      const freq = Math.max(85, baseHz * (1 + s * 0.07));
 
       const osc = ctx.createOscillator();
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(freq, start);
-      osc.frequency.exponentialRampToValueAtTime(freq * pitchSlide, end);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(70, freq * pitchSlide), end);
+
+      if (playerCharacterId === 'drunk_salaryman') {
+        const lfo = ctx.createOscillator();
+        const lfoGain = ctx.createGain();
+        lfo.type = 'sine';
+        lfo.frequency.value = 5.4;
+        lfoGain.gain.value = 13;
+        lfo.connect(lfoGain);
+        lfoGain.connect(osc.frequency);
+        lfo.start(start);
+        lfo.stop(end + 0.015);
+      }
 
       const sylGain = ctx.createGain();
       sylGain.gain.setValueAtTime(0.001, start);
@@ -311,9 +341,9 @@ class NpcVoiceSfxManager {
       sylGain.gain.exponentialRampToValueAtTime(0.001, end);
 
       [
-        [f1, 6.0, 0.55],
-        [f2, 7.5, 0.35],
-        [f3, 9.0, 0.15],
+        [f1 * formantShift, 6.0, 0.55],
+        [f2 * formantShift, 7.5, 0.35],
+        [f3 * formantShift, 9.0, 0.15],
       ].forEach(([f, q, mix]) => {
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';

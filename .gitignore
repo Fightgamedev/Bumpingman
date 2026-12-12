@@ -23,8 +23,13 @@ android/app/build/
 android/app/src/main/assets/public/
 android/capacitor-cordova-android-plugins/build/
 android/local.properties
+android/keystore.properties
+android/key.properties
 *.jks
 *.keystore
+*.p12
+*.pepk
+*.aab
 
 # OS & Editor artifacts
 .DS_Store

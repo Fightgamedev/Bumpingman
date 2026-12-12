@@ -5,6 +5,7 @@
 [![Download Android APK](https://img.shields.io/badge/Download-BumpingMan1.apk-10b981?style=for-the-badge&logo=android&logoColor=white)](./BumpingMan1.apk)
 [![CI](https://img.shields.io/badge/CI-Typecheck%20%26%20Build-22c55e?style=for-the-badge&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![Build APK](https://img.shields.io/badge/Workflow-Build%20Android%20APK-3ddc84?style=for-the-badge&logo=android&logoColor=white)](.github/workflows/build-apk.yml)
+[![Build Release AAB](https://img.shields.io/badge/Google%20Play-Release%20AAB-0ea5e9?style=for-the-badge&logo=googleplay&logoColor=white)](.github/workflows/build-release-aab.yml)
 [![AI Workflow](https://img.shields.io/badge/AI%20Agents-AGENTS.md-6366f1?style=for-the-badge)](AGENTS.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
@@ -12,7 +13,7 @@
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Three.js](https://img.shields.io/badge/Three.js-WebGL-000000?logo=threedotjs&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)
-![Capacitor](https://img.shields.io/badge/Android-Capacitor%206-119EFF?logo=capacitor&logoColor=white)
+![Capacitor](https://img.shields.io/badge/Android-Capacitor%208%20%7C%20API%2036-119EFF?logo=capacitor&logoColor=white)
 
 ---
 
@@ -54,7 +55,7 @@ An installable Android APK is checked directly into the repository root at **[`B
 
 ### Rebuild `BumpingMan1.apk` Locally
 
-Requires **Node.js `>= 20`**, **Java 17 (JDK 17)**, and **Android SDK 34** (`platforms;android-34`, `build-tools;34.0.0`):
+Requires **Node.js `>= 20`**, **Java 21 (JDK 21)**, and **Android SDK 36** (`platforms;android-36`, `build-tools;36.0.0`):
 
 ```bash
 export ANDROID_HOME=/opt/android-sdk   # Adjust to your Android SDK path
@@ -63,7 +64,29 @@ chmod +x android/gradlew
 npm run apk:build
 ```
 
-This runs `npm run build`, syncs `dist/` (including `public/assets/models/*.glb`) into Capacitor (`npx cap sync android`), builds `android/app/build/outputs/apk/debug/app-debug.apk`, and copies it to `./BumpingMan1.apk`.
+This runs `npm run build` (automatically excluding unused `public/assets/aistudio/` reference stills from `dist/`), syncs `dist/` (including `public/assets/models/*.glb`) into Capacitor (`npx cap sync android`), builds `android/app/build/outputs/apk/debug/app-debug.apk`, and copies it to `./BumpingMan1.apk`.
+
+### Build a Signed Google Play Release `.aab` (`com.bumpingman.arcade` · v1.0.0)
+
+Google Play requires a digitally signed **Android App Bundle (`.aab`)** targeting **Android 16 (API 36)** (`minSdk 24`, portrait orientation, R8 minification enabled):
+
+1. **Create & back up your private Upload Keystore** on your own computer (never commit `.jks`/`.keystore`/`keystore.properties` to Git):
+   ```bash
+   keytool -genkeypair -v -keystore bumping-man-upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. **Build & sign via GitHub Actions (recommended)**:
+   - In GitHub, open **Settings → Secrets and variables → Actions** and add:
+     - `ANDROID_KEYSTORE_BASE64` (base64-encoded contents of `bumping-man-upload.jks`)
+     - `ANDROID_KEYSTORE_PASSWORD`
+     - `ANDROID_KEY_ALIAS` (`upload`)
+     - `ANDROID_KEY_PASSWORD`
+   - Run **Actions → [Build Signed Google Play AAB](.github/workflows/build-release-aab.yml) → Run workflow**, then download the verified `BumpingMan-Play-Release-AAB` artifact.
+3. **Or build & sign locally**:
+   - Copy `android/keystore.properties.example` to `android/keystore.properties` (git-ignored) and fill in your key details, then run:
+     ```bash
+     npm run aab:release
+     ```
+   - Output: `android/app/build/outputs/bundle/release/app-release.aab` (or use Android Studio **Build → Generate Signed App Bundle**).
 
 ---
 
@@ -188,10 +211,12 @@ React manages only declarative menus, modals, mobile touch overlays, and the HUD
 bumping-man/
 ├── .github/workflows/
 │   ├── ci.yml                      # Bun frozen-lockfile, typecheck, build & asset check
-│   └── build-apk.yml               # Automated Android SDK 34 APK build workflow
-├── android/                        # Capacitor 6 native Android project (com.bumpingman.arcade)
+│   ├── build-apk.yml               # Automated Android SDK 36 APK build workflow
+│   └── build-release-aab.yml       # Manual signed Google Play AAB release workflow
+├── android/                        # Capacitor 8 native Android project (com.bumpingman.arcade, API 36)
+│   └── keystore.properties.example # Template for local release signing credentials (git-ignored)
 ├── public/assets/
-│   ├── aistudio/                   # Design reference stills
+│   ├── aistudio/                   # Design reference stills (excluded from dist/ and AAB/APK)
 │   └── models/                     # Stage 1 GLB character assets (hero + 4 NPCs)
 │       ├── bumping_man.glb
 │       ├── npc_headphone_guy.glb
@@ -260,7 +285,7 @@ bumping-man/
 ### Prerequisites
 
 - **Node.js** `>= 20` (tested on `22.x`) + **npm** (or **Bun**)
-- **Optional for Android APK**: **Java 17** + **Android SDK 34** (`platforms;android-34`, `build-tools;34.0.0`)
+- **Optional for Android APK/AAB**: **Java 21** + **Android SDK 36** (`platforms;android-36`, `build-tools;36.0.0`)
 
 ### 1. Run Locally in Browser
 
@@ -315,8 +340,8 @@ Inspect every captured PNG visually and verify zero uncaught `pageerror` or `404
 - **TypeScript complains about `android/` files**: Verify `tsconfig.json` includes `"exclude": ["dist", "android"]`.
 - **GLB character models fail to load (`404`)**: Verify all 5 `.glb` files are in `public/assets/models/`, run `npm run build`, and for Android run `npm run cap:sync` so `capacitor.config.json` (`"androidScheme": "https"`) serves `/assets/models/*.glb` offline.
 - **CI fails on `bun install --frozen-lockfile`**: Run `bun install` locally and commit the updated `bun.lock`.
-- **Capacitor CLI fails with Node/TS config error**: Keep `@capacitor/*` on `^6.2.0` (works on Node 20–22) and keep configuration in `capacitor.config.json` rather than `.ts`.
-- **APK build fails**: Confirm `java -version` prints Java 17, `ANDROID_HOME` points to your Android SDK with `platforms;android-34` and `build-tools;34.0.0`, and run `chmod +x android/gradlew`.
+- **Capacitor CLI fails with Node/TS config error**: Keep `@capacitor/*` on `^8.7.0` (matches Gradle `8.14.3` / AGP `8.13.0` / API `36`) and keep configuration in `capacitor.config.json` rather than `.ts`.
+- **APK/AAB build fails**: Confirm `java -version` prints Java 21, `ANDROID_HOME` points to your Android SDK with `platforms;android-36` and `build-tools;36.0.0`, and run `chmod +x android/gradlew`.
 
 ---
 

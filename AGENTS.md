@@ -6,7 +6,7 @@ This repository includes this file so **any AI coding assistant** (Claude, Gemin
 
 ## 1. Architecture & Strict Boundaries
 
-- **Tech Stack**: React 19, Vite, TypeScript (`strict`), Tailwind CSS v4, Three.js (`0.187`), Procedural Web Audio API, Capacitor 6 (`com.bumpingman.arcade`).
+- **Tech Stack**: React 19, Vite, TypeScript (`strict`), Tailwind CSS v4, Three.js (`0.187`), Procedural Web Audio API, Capacitor 8 (`com.bumpingman.arcade`, API 36, v1.0.0).
 - **Engine vs. UI Split**:
   - `src/game/GameEngine.ts` owns the Three.js scene, renderer, camera, lighting, chunk streaming, physics, collisions, Stage 1 VFX, living-world animation, and frame timing.
   - React (`src/App.tsx`, `src/components/*`) renders only menus, modals, mobile touch controls, and throttled immutable `HudSnapshot` payloads. Never put per-frame simulation inside React state.
@@ -101,9 +101,9 @@ playwright-cli screenshot gameplay-mobile.png
 playwright-cli close-all
 ```
 
-### Step D — Rebuild & Verify `BumpingMan1.apk` (If Web Assets, `capacitor.config.json`, or `android/` Changed)
+### Step D — Rebuild & Verify Android Builds (If Web Assets, `capacitor.config.json`, or `android/` Changed)
 
-Prerequisites: **Java 17** (`openjdk-17-jdk-headless`) and **Android SDK 34** (`platforms;android-34`, `build-tools;34.0.0`) with `ANDROID_HOME` set.
+Prerequisites: **Java 21** (`openjdk-21-jdk-headless`) and **Android SDK 36** (`platforms;android-36`, `build-tools;36.0.0`) with `ANDROID_HOME` set.
 
 ```bash
 export ANDROID_HOME=/opt/android-sdk
@@ -116,9 +116,11 @@ Verify the resulting root APK is signed and contains the web bundle + GLB models
 
 ```bash
 ls -lh BumpingMan1.apk
-$ANDROID_HOME/build-tools/34.0.0/apksigner verify BumpingMan1.apk
+$ANDROID_HOME/build-tools/36.0.0/apksigner verify BumpingMan1.apk
 unzip -l BumpingMan1.apk | grep -E "assets/public/(index\.html|assets/models/)"
 ```
+
+For Google Play release bundles (`.aab`), run `npm run aab:release` locally with `android/keystore.properties` (never commit keys/passwords) or trigger `.github/workflows/build-release-aab.yml` using encrypted GitHub Secrets.
 
 ---
 
@@ -133,9 +135,9 @@ If a build, browser check, or APK step fails, follow these exact fixes:
 | **White or black 3D canvas in headless Chromium** | Headless Chromium lacks hardware GPU without GL flags | Verify `WebGL` context creation or run Chromium with `--use-gl=angle --use-angle=swiftshader`. Confirm `qualityProfile.ts` falls back to `low` gracefully. |
 | **404 on `/assets/models/*.glb` in Web or Android APK** | Models missing from `public/assets/models/`, wrong `androidScheme`, or `cap sync` skipped | Confirm all 5 `.glb` files exist in `public/assets/models/`, `capacitor.config.json` has `"androidScheme": "https"`, and run `npm run cap:sync` before `./gradlew assembleDebug`. |
 | **Characters or background crowd frozen at origin or upside down** | `matrixAutoUpdate = false` on dynamic meshes or mismatched GLB root transform | Leave `matrixAutoUpdate = true` (default) on all moving/animated nodes; inspect GLB wrappers inside `bumpingManPlayerAdapter.ts` / `stage1NpcVisualAdapter.ts` / `stage1LivingCrowd.ts`. |
-| **`npx cap ...` crashes with `NodeJS >=24` or `CommonJS` TypeScript error** | Capacitor `9.x` requires Node 24+, or `capacitor.config.ts` fails under TypeScript 7 | Keep `@capacitor/core`, `@capacitor/cli`, and `@capacitor/android` on **`^6.2.0`** and use **`capacitor.config.json`** (not `.ts`). |
-| **`gradlew assembleDebug` fails with missing SDK / Java error** | Wrong JDK version or unset `ANDROID_HOME` | Use **Java 17** (`java -version`), set `ANDROID_HOME` + `ANDROID_SDK_ROOT`, accept `sdkmanager --licenses`, and install `"platform-tools" "platforms;android-34" "build-tools;34.0.0"`. |
-| **Unwanted files appear in `git status`** | Playwright screenshots, Vite `dist/`, Gradle `.gradle/` caches | Remove `.playwright-cli/` temp captures and verify `.gitignore` excludes `dist/`, `node_modules/`, `android/.gradle/`, `android/app/build/`, and `android/app/src/main/assets/public/`. |
+| **`npx cap ...` crashes with `NodeJS >=24` or `CommonJS` TypeScript error** | Capacitor `9.x` requires Node 24+, or `capacitor.config.ts` fails under TypeScript 7 | Keep `@capacitor/core`, `@capacitor/cli`, and `@capacitor/android` on **`^8.7.0`** and use **`capacitor.config.json`** (not `.ts`). |
+| **`gradlew assembleDebug` / `bundleRelease` fails with missing SDK / Java error** | Wrong JDK version or unset `ANDROID_HOME` | Use **Java 21** (`java -version`), set `ANDROID_HOME` + `ANDROID_SDK_ROOT`, accept `sdkmanager --licenses`, and install `"platform-tools" "platforms;android-36" "build-tools;36.0.0"`. |
+| **Unwanted files appear in `git status`** | Playwright screenshots, Vite `dist/`, Gradle `.gradle/` caches, keystores | Remove `.playwright-cli/` temp captures and verify `.gitignore` excludes `dist/`, `node_modules/`, `android/.gradle/`, `android/app/build/`, `android/app/src/main/assets/public/`, `android/keystore.properties`, `*.jks`, `*.keystore`, and `*.aab`. |
 | **Vite port `3000` conflict or hung dev process** | Stale background Vite process holding port `3000` | Check `lsof -i :3000` or stop stale `vite` process, then restart `npm run dev` on port `3000`. |
 
 ---

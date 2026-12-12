@@ -1496,6 +1496,11 @@ export class GameEngine {
     } else {
       this.stageIntroTimer = 0;
       this.drunkShaderIntensity = 0;
+      if (this.currentLevel.characterId === 'school_kid') {
+        voiceOverEngine.playMilestone('kawaii_intro');
+      } else if (this.currentLevel.characterId === 'samurai') {
+        voiceOverEngine.playMilestone('samurai_intro');
+      }
     }
 
     this.stumbleTimer = 0;
@@ -4096,14 +4101,14 @@ export class GameEngine {
       this.comboBannerTimer = 1.45;
     }
 
-    // Japanese Voice-Over Clips for High-Combo Milestones + Situational NPC Voice Reactions
+    // Japanese Voice-Over Clips for High-Combo Milestones + Main Character Lines (Stages 1-5) + NPC Reactions
     const voiceMilestone = getComboVoiceMilestone(this.combo);
     if (!isChikan && npc.archetype !== 'sumo' && voiceMilestone) {
       soundEngine.playComboMilestone();
       voiceOverEngine.playMilestone(voiceMilestone);
     } else if (isKawaii && !isChikan && npc.archetype !== 'sumo') {
       const nowMs = performance.now();
-      if (nowMs - this.lastKawaiiVoiceAt > 4400) {
+      if (nowMs - this.lastKawaiiVoiceAt > 4200) {
         this.lastKawaiiVoiceAt = nowMs;
         voiceOverEngine.playMilestone('kawaii_bump');
       } else {
@@ -4113,11 +4118,44 @@ export class GameEngine {
           bumpLine
         );
       }
-    } else if (isSamurai && npc.archetype === 'ninja' && !voiceMilestone) {
+    } else if (isSamurai && !isChikan && npc.archetype !== 'sumo') {
       const nowMs = performance.now();
-      if (nowMs - this.lastKawaiiVoiceAt > 3600) {
+      if (npc.archetype === 'ninja' && nowMs - this.lastKawaiiVoiceAt > 2600) {
         this.lastKawaiiVoiceAt = nowMs;
         voiceOverEngine.playMilestone('samurai_slash');
+      } else if (nowMs - this.lastKawaiiVoiceAt > 3600) {
+        this.lastKawaiiVoiceAt = nowMs;
+        voiceOverEngine.playMilestone(
+          isPerfect || isDashing ? 'samurai_slash' : 'samurai_bump'
+        );
+      } else {
+        npcVoiceSfxManager.playNpcBumpReaction(
+          npc.archetype,
+          this.currentLevel.characterId,
+          bumpLine
+        );
+      }
+    } else if (
+      this.currentLevel.characterId === 'drunk_salaryman' &&
+      !isChikan &&
+      npc.archetype !== 'sumo'
+    ) {
+      const nowMs = performance.now();
+      if (nowMs - this.lastKawaiiVoiceAt > 3800) {
+        this.lastKawaiiVoiceAt = nowMs;
+        voiceOverEngine.playMilestone('drunk_bump');
+      } else {
+        npcVoiceSfxManager.playNpcBumpReaction(
+          npc.archetype,
+          this.currentLevel.characterId,
+          bumpLine
+        );
+      }
+    } else if (isGaijin && !isChikan && npc.archetype !== 'sumo' && !lostGearPiece) {
+      const nowMs = performance.now();
+      if (nowMs - this.lastKawaiiVoiceAt > 4000) {
+        this.lastKawaiiVoiceAt = nowMs;
+        voiceOverEngine.playMilestone('gaijin_bump');
       } else {
         npcVoiceSfxManager.playNpcBumpReaction(
           npc.archetype,
