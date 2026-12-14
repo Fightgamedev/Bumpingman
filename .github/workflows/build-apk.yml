@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   android-apk:
-    name: Build BumpingMan1.apk
+    name: Build bumpingmanv1.1.apk
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -46,7 +46,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Typecheck & build BumpingMan1.apk
+      - name: Typecheck & build bumpingmanv1.1.apk
         run: |
           npm run lint
           chmod +x android/gradlew
@@ -54,12 +54,12 @@ jobs:
 
       - name: Verify APK signature & bundled assets
         run: |
-          $ANDROID_HOME/build-tools/36.0.0/apksigner verify BumpingMan1.apk
-          unzip -l BumpingMan1.apk | grep "assets/public/index.html"
-          unzip -l BumpingMan1.apk | grep "assets/public/assets/models/bumping_man.glb"
+          $ANDROID_HOME/build-tools/36.0.0/apksigner verify bumpingmanv1.1.apk
+          unzip -l bumpingmanv1.1.apk | grep "assets/public/index.html"
+          unzip -l bumpingmanv1.1.apk | grep "assets/public/assets/models/bumping_man.glb"
 
-      - name: Upload BumpingMan1.apk artifact
+      - name: Upload bumpingmanv1.1.apk artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BumpingMan1
-          path: BumpingMan1.apk
+          name: bumpingmanv1.1
+          path: bumpingmanv1.1.apk

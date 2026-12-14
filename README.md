@@ -1,8 +1,14 @@
+<p align="center">
+  <img src="./public/icon-512.png" alt="Bumping Man App Icon" width="128" height="128" />
+</p>
+
 # Bumping Man (ぶつかり男)
 
 > **A chaotic, dark-comedy 3D Japanese train station arcade runner built with Three.js, React 19, TypeScript, procedural Web Audio, and Capacitor Android packaging.**
 
-[![Download Android APK](https://img.shields.io/badge/Download-BumpingMan1.apk-10b981?style=for-the-badge&logo=android&logoColor=white)](./BumpingMan1.apk)
+### ⬇️ [Click Here to Download `bumpingmanv1.1.apk` (Android v1.1.0)](https://github.com/Fightgamedev/Bumpingman/raw/refs/heads/main/bumpingmanv1.1.apk)
+
+[![Download Android APK](https://img.shields.io/badge/DOWNLOAD%20APK-bumpingmanv1.1.apk-10b981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Fightgamedev/Bumpingman/raw/refs/heads/main/bumpingmanv1.1.apk)
 [![CI](https://img.shields.io/badge/CI-Typecheck%20%26%20Build-22c55e?style=for-the-badge&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![Build APK](https://img.shields.io/badge/Workflow-Build%20Android%20APK-3ddc84?style=for-the-badge&logo=android&logoColor=white)](.github/workflows/build-apk.yml)
 [![Build Release AAB](https://img.shields.io/badge/Google%20Play-Release%20AAB-0ea5e9?style=for-the-badge&logo=googleplay&logoColor=white)](.github/workflows/build-release-aab.yml)
@@ -20,7 +26,7 @@
 
 ## Table of Contents
 
-1. [Download & Run Android APK (`BumpingMan1.apk`)](#download--run-android-apk-bumpingman1apk)
+1. [Download & Run Android APK (`bumpingmanv1.1.apk`)](#download--run-android-apk-bumpingmanv11apk)
 2. [Play on Linux Mint Desktop (Double-Click Standalone Window)](#play-on-linux-mint-desktop-double-click-standalone-window)
 3. [Overview](#overview)
 4. [Core Gameplay Loop & Controls](#core-gameplay-loop--controls)
@@ -35,27 +41,27 @@
 
 ---
 
-## Download & Run Android APK (`BumpingMan1.apk`)
+## Download & Run Android APK (`bumpingmanv1.1.apk`)
 
-An installable Android APK is checked directly into the repository root at **[`BumpingMan1.apk`](./BumpingMan1.apk)** (`~10 MB`, Package ID `com.bumpingman.arcade`, **Android 5.1 / API 22+** with offline WebGL assets & all `.glb` 3D character models bundled).
+An installable Android APK is checked directly into the repository root at **[`bumpingmanv1.1.apk`](./bumpingmanv1.1.apk)** (**v1.1.0**, Package ID `com.bumpingman.arcade`, **Android 7.0 / API 24+** with the new Bumping Man icon, redesigned mobile menu, Japanese character voices, new sword SFX, offline WebGL assets & all `.glb` 3D character models bundled).
 
 ### How to Install & Play on Android
 
 1. **Download the APK**:
-   - On GitHub, click **[`BumpingMan1.apk`](./BumpingMan1.apk)** and choose **Download raw** (or **View raw**), or download it directly onto your Android phone using Chrome.
+   - Tap or click **[Download `bumpingmanv1.1.apk`](https://github.com/Fightgamedev/Bumpingman/raw/refs/heads/main/bumpingmanv1.1.apk)** to download directly to your Android phone.
    - *(Alternatively, download the latest build artifact from the [Build Android APK](.github/workflows/build-apk.yml) GitHub Actions workflow.)*
 2. **Allow Sideloading ("Install unknown apps")**:
-   - Open your Android **Files** app or Chrome **Downloads** and tap `BumpingMan1.apk`.
+   - Open your Android **Files** app or Chrome **Downloads** and tap `bumpingmanv1.1.apk`.
    - When prompted, open **Settings** and enable **Allow from this source** for your browser or file manager.
 3. **Install & Launch**:
-   - Tap **Install**. Because `BumpingMan1.apk` is debug-signed for open distribution (not downloaded from Google Play), Play Protect may display *"Unknown app"* or *"App isn't recognized"* — tap **More details -> Install anyway** (or **Scan app -> Install**).
+   - Tap **Install**. Because `bumpingmanv1.1.apk` is debug-signed for open distribution (not downloaded from Google Play), Play Protect may display *"Unknown app"* or *"App isn't recognized"* — tap **More details -> Install anyway** (or **Scan app -> Install**).
    - Tap **Open** (or launch **Bumping Man** from your Android app drawer).
 4. **First-Run Tips on Mobile**:
    - Tap **PLAY STAGE 1** to unlock mobile Web Audio playback (tap once if your device was muted; uncheck silent/ringer mute on your phone for full SFX, voiceovers, and arcade BGM).
    - Use the on-screen touch pad / swipe gestures plus **Jump**, **Slide**, **Dash/Slash**, and **Fever Blast** buttons.
    - If your device drops frames on older mobile GPUs, tap the **Settings** gear icon and switch Quality from `Medium` to `Low`.
 
-### Rebuild `BumpingMan1.apk` Locally
+### Rebuild `bumpingmanv1.1.apk` Locally
 
 Requires **Node.js `>= 20`**, **Java 21 (JDK 21)**, and **Android SDK 36** (`platforms;android-36`, `build-tools;36.0.0`):
 
@@ -66,9 +72,9 @@ chmod +x android/gradlew
 npm run apk:build
 ```
 
-This runs `npm run build` (automatically excluding unused `public/assets/aistudio/` reference stills from `dist/`), syncs `dist/` (including `public/assets/models/*.glb`) into Capacitor (`npx cap sync android`), builds `android/app/build/outputs/apk/debug/app-debug.apk`, and copies it to `./BumpingMan1.apk`.
+This runs `npm run build` (automatically excluding unused `public/assets/aistudio/` reference stills from `dist/`), syncs `dist/` (including `public/assets/models/*.glb`) into Capacitor (`npx cap sync android`), builds `android/app/build/outputs/apk/debug/app-debug.apk`, and copies it to `./bumpingmanv1.1.apk`.
 
-### Build a Signed Google Play Release `.aab` (`com.bumpingman.arcade` · v1.0.0)
+### Build a Signed Google Play Release `.aab` (`com.bumpingman.arcade` · v1.1.0)
 
 Google Play requires a digitally signed **Android App Bundle (`.aab`)** targeting **Android 16 (API 36)** (`minSdk 24`, portrait orientation, R8 minification enabled).
 
@@ -314,7 +320,7 @@ bumping-man/
 ├── build-aab-gui.py                # Dark-themed Linux GUI builder (live debug console & repair)
 ├── build-aab-linux.sh              # Linux AAB builder bootstrap & zenity/terminal fallback
 ├── bumping-man-aab-builder.desktop.template # Desktop/menu shortcut template for AAB Builder
-├── BumpingMan1.apk                 # Ready-to-install Android APK (debug-signed, API 22+)
+├── bumpingmanv1.1.apk              # Ready-to-install Android APK v1.1.0 (debug-signed, API 24+)
 ├── bun.lock                        # Locked Bun dependency graph for CI
 ├── capacitor.config.json           # Capacitor 8 Android bridge settings
 ├── index.html                      # Viewport, meta tags & arcade Google Fonts
@@ -341,8 +347,8 @@ bumping-man/
 ### 1. Run Locally in Browser
 
 ```bash
-git clone https://github.com/<your-username>/bumping-man.git
-cd bumping-man
+git clone https://github.com/Fightgamedev/Bumpingman.git
+cd Bumpingman
 npm install
 npm run dev
 ```

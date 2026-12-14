@@ -6,7 +6,7 @@ This repository includes this file so **any AI coding assistant** (Claude, Gemin
 
 ## 1. Architecture & Strict Boundaries
 
-- **Tech Stack**: React 19, Vite, TypeScript (`strict`), Tailwind CSS v4, Three.js (`0.187`), Procedural Web Audio API, Capacitor 8 (`com.bumpingman.arcade`, API 36, v1.0.0).
+- **Tech Stack**: React 19, Vite, TypeScript (`strict`), Tailwind CSS v4, Three.js (`0.187`), Procedural Web Audio API, Capacitor 8 (`com.bumpingman.arcade`, API 36, v1.1.0).
 - **Engine vs. UI Split**:
   - `src/game/GameEngine.ts` owns the Three.js scene, renderer, camera, lighting, chunk streaming, physics, collisions, Stage 1 VFX, living-world animation, and frame timing.
   - React (`src/App.tsx`, `src/components/*`) renders only menus, modals, mobile touch controls, and throttled immutable `HudSnapshot` payloads. Never put per-frame simulation inside React state.
@@ -115,9 +115,9 @@ npm run apk:build
 Verify the resulting root APK is signed and contains the web bundle + GLB models:
 
 ```bash
-ls -lh BumpingMan1.apk
-$ANDROID_HOME/build-tools/36.0.0/apksigner verify BumpingMan1.apk
-unzip -l BumpingMan1.apk | grep -E "assets/public/(index\.html|assets/models/)"
+ls -lh bumpingmanv1.1.apk
+$ANDROID_HOME/build-tools/36.0.0/apksigner verify bumpingmanv1.1.apk
+unzip -l bumpingmanv1.1.apk | grep -E "assets/public/(index\.html|assets/models/)"
 ```
 
 For Google Play release bundles (`.aab`), run `npm run aab:release` locally with `android/keystore.properties` (never commit keys/passwords) or trigger `.github/workflows/build-release-aab.yml` using encrypted GitHub Secrets.
@@ -150,5 +150,5 @@ Before finishing any task or pushing to `main`:
 2. `npm run build` exits `0`.
 3. `bun install --frozen-lockfile && bun run lint && bun run build` exits `0`.
 4. Browser tests (`1280x720` + `390x844`) ran with `0` console/page errors and screenshots were visually inspected.
-5. `BumpingMan1.apk` was rebuilt and verified with `apksigner verify` if web assets or Android config changed.
+5. `bumpingmanv1.1.apk` was rebuilt and verified with `apksigner verify` if web assets or Android config changed.
 6. `.playwright-cli/`, `dist/`, and temporary screenshots are removed/ignored (`git status` clean and no untracked artifacts).
