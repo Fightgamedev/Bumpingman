@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Play Bumping Man
+GenericName=3D Arcade Runner
+Comment=Launch Bumping Man (ぶつかり男) in its own Linux Mint desktop window
+Exec=sh -c 'p="$1"; case "$p" in file://*) p="${p#file://}"; p="$(printf "%b" "$(printf "%s" "$p" | sed "s/%/\\\\x/g")")";; esac; dir="$(dirname "$p")"; exec bash "$dir/play-bumping-man-linux.sh"' _ %k
+Icon=applications-games
+Terminal=false
+StartupNotify=false
+Categories=Game;ArcadeGame;ActionGame;
+Keywords=bumping-man;arcade;3d;game;tokyo;

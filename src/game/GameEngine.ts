@@ -1955,7 +1955,15 @@ export class GameEngine {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleWindowBlur);
   }
+
+  private handleWindowBlur = (): void => {
+    if (this.keysDown.size > 0) {
+      this.keysDown.clear();
+      this.syncKeyState();
+    }
+  };
 
   private handleResize = (): void => {
     if (this.disposed) return;
@@ -2000,8 +2008,10 @@ export class GameEngine {
 
     if (firstPress) {
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
+        e.preventDefault();
         this.stepLane(-1);
       } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
+        e.preventDefault();
         this.stepLane(1);
       } else if (e.code === 'KeyW' || e.code === 'ArrowUp') {
         e.preventDefault();
@@ -2009,7 +2019,7 @@ export class GameEngine {
       } else if (e.code === 'KeyS' || e.code === 'ArrowDown') {
         e.preventDefault();
         this.triggerSlide();
-      } else if (e.code === 'Space' || e.code === 'KeyJ') {
+      } else if (e.code === 'Space' || e.code === 'KeyJ' || e.code === 'KeyK' || e.code === 'KeyX') {
         e.preventDefault();
         this.triggerBumpDash();
       } else if (e.code === 'KeyE' || e.code === 'KeyF') {
@@ -6545,6 +6555,7 @@ export class GameEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
     this.renderer.domElement.removeEventListener(
       'webglcontextlost',
       this.handleContextLost

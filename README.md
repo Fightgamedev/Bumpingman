@@ -6,6 +6,7 @@
 [![CI](https://img.shields.io/badge/CI-Typecheck%20%26%20Build-22c55e?style=for-the-badge&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![Build APK](https://img.shields.io/badge/Workflow-Build%20Android%20APK-3ddc84?style=for-the-badge&logo=android&logoColor=white)](.github/workflows/build-apk.yml)
 [![Build Release AAB](https://img.shields.io/badge/Google%20Play-Release%20AAB-0ea5e9?style=for-the-badge&logo=googleplay&logoColor=white)](.github/workflows/build-release-aab.yml)
+[![Linux Mint Desktop](https://img.shields.io/badge/Linux%20Mint-Desktop%20Launcher-87cf3e?style=for-the-badge&logo=linuxmint&logoColor=white)](#play-on-linux-mint-desktop-double-click-standalone-window)
 [![AI Workflow](https://img.shields.io/badge/AI%20Agents-AGENTS.md-6366f1?style=for-the-badge)](AGENTS.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
@@ -20,16 +21,17 @@
 ## Table of Contents
 
 1. [Download & Run Android APK (`BumpingMan1.apk`)](#download--run-android-apk-bumpingman1apk)
-2. [Overview](#overview)
-3. [Core Gameplay Loop & Controls](#core-gameplay-loop--controls)
-4. [Playable Stages & Daily Challenge](#playable-stages--daily-challenge)
-5. [Stage 1 Visuals, VFX & Living World](#stage-1-visuals-vfx--living-world)
-6. [NPC Archetypes & Physics Classes](#npc-archetypes--physics-classes)
-7. [System Design & Architecture](#system-design--architecture)
-8. [Project Structure](#project-structure)
-9. [Quick Start, Testing & Error Recovery](#quick-start-testing--error-recovery)
-10. [AI Coding Assistant Workflow (`AGENTS.md`)](#ai-coding-assistant-workflow-agentsmd)
-11. [License](#license)
+2. [Play on Linux Mint Desktop (Double-Click Standalone Window)](#play-on-linux-mint-desktop-double-click-standalone-window)
+3. [Overview](#overview)
+4. [Core Gameplay Loop & Controls](#core-gameplay-loop--controls)
+5. [Playable Stages & Daily Challenge](#playable-stages--daily-challenge)
+6. [Stage 1 Visuals, VFX & Living World](#stage-1-visuals-vfx--living-world)
+7. [NPC Archetypes & Physics Classes](#npc-archetypes--physics-classes)
+8. [System Design & Architecture](#system-design--architecture)
+9. [Project Structure](#project-structure)
+10. [Quick Start, Testing & Error Recovery](#quick-start-testing--error-recovery)
+11. [AI Coding Assistant Workflow (`AGENTS.md`)](#ai-coding-assistant-workflow-agentsmd)
+12. [License](#license)
 
 ---
 
@@ -108,6 +110,22 @@ You do **not** need to install Android Studio or memorize commands. Double-click
 
 ---
 
+## Play on Linux Mint Desktop (Double-Click Standalone Window)
+
+Run **Bumping Man** natively in its own clean desktop window on Linux Mint (Cinnamon / XFCE / MATE) with offline `.glb` 3D models, Web Audio, persistent high scores, keyboard shortcuts, and plug-and-play USB/Bluetooth gamepad support:
+
+1. **One-time setup & launch** (if downloaded as a ZIP from GitHub):
+   ```bash
+   cd ~/Downloads/Bumpingman-main && chmod +x play-bumping-man-linux.sh play-bumping-man-linux.py "Play Bumping Man.desktop" && bash play-bumping-man-linux.sh
+   ```
+2. **After that**, just **double-click `Play Bumping Man.desktop`** (click **Mark Executable** / **Allow Launching** if prompted).
+   - *(Want it on your Desktop or Mint Menu? Copy `play-bumping-man.desktop.template` to `~/Desktop/` or `~/.local/share/applications/` as `.desktop`, replace `/path/to/bumping-man` with your folder path, and run `chmod +x` on it.)*
+3. **How it works:**
+   - Automatically builds `dist/` on the first run if missing (and installs portable Node.js 22 if needed).
+   - Serves the game strictly on `127.0.0.1` with exact `.glb` 3D model MIME types, opens a standalone **Chromium/Chrome/Brave/Edge `--app` window** (or native **GTK 3 + WebKit2GTK** / **Firefox** fallback), and shuts the local server down automatically when you close the window.
+
+---
+
 ## Overview
 
 **Bumping Man (ぶつかり男)** is a satirical 3D Japanese station arcade runner inspired by Japan's rush-hour *butsukari otoko* phenomenon. Race across five iconic Japanese transit hubs before the departure whistle blows—balancing high-speed lane weaving, shoulder-bump combos, chain bowling collisions, destructible station props, and stage-specific hazards.
@@ -133,14 +151,20 @@ Stage 1 (*Tokyo Station Express Dash*) combines stylized `.glb` rigged character
 
 ### Controls
 
-| Action | Desktop Keyboard | Mobile / Touch |
-| :--- | :--- | :--- |
-| **Steer / Switch Lanes** | `A` / `D` or `ArrowLeft` / `ArrowRight` | Virtual Analog Pad or Horizontal Swipe |
-| **Jump** | `W` or `ArrowUp` | Jump Button or Swipe Up |
-| **Slide** | `S` or `ArrowDown` | Slide Button or Swipe Down |
-| **Bump Dash / Katana Slash** | `Space` or `J` | Action Button (Dash / Slash / Smash) |
-| **Fever Blast** *(100% Charge)* | `E` or `F` | Fever Blast Button |
-| **Pause / Resume** | `Esc` or `P` | Pause Button (Top-Right HUD) |
+| Action | Desktop Keyboard | Gamepad / Controller | Mobile / Touch |
+| :--- | :--- | :--- | :--- |
+| **Steer / Switch Lanes** | `A` / `D` or `ArrowLeft` / `ArrowRight` | Left Stick or D-Pad Left / Right | Virtual Analog Pad or Horizontal Swipe |
+| **Jump** | `W` or `ArrowUp` | `A` or D-Pad Up | Jump Button or Swipe Up |
+| **Slide** | `S` or `ArrowDown` | `B` or D-Pad Down | Slide Button or Swipe Down |
+| **Bump Dash / Katana Slash** | `Space`, `J`, `K`, or `X` | `X`, `RB`, or `RT` | Action Button (Dash / Slash / Smash) |
+| **Fever Blast** *(100% Charge)* | `E` or `F` | `Y`, `LB`, or `LT` | Fever Blast Button |
+| **Sprint Hold** | `Shift` | *(Auto / Stick)* | Sprint |
+| **Cycle Radio Station** | `R` | `Select` / `Back` | HUD Radio Button |
+| **Pause / Resume / Close Modal** | `Esc` or `P` | `Start` (`B` closes modals) | Pause Button (Top-Right HUD) |
+| **Start / Quick Restart** *(Menu / Game Over)* | `Enter` or `Space` | `Start` or `A` | Play / Retry Button |
+| **Select Stage** *(Main Menu)* | `1` – `5` | Mouse / Touch | Stage Card |
+| **Toggle Fullscreen** | `F11` or `Alt+Enter` | — | — |
+| **Mute / Unmute Audio** | `M` | — | Settings Modal |
 
 ---
 
@@ -279,19 +303,28 @@ bumping-man/
 │   ├── types/
 │   │   └── game.ts                 # Stage definitions, NPC profiles, HUD & settings types
 │   ├── utils/
+│   │   ├── desktopGamepad.ts       # Standard Gamepad API support for Linux desktop
 │   │   ├── haptics.ts              # Priority-queued Vibration API controller
 │   │   └── storage.ts              # LocalStorage persistence (scores, streaks, settings)
 │   ├── App.tsx                     # Top-level screen router & engine lifecycle bridge
 │   ├── index.css                   # Tailwind CSS v4 entry stylesheet
 │   └── main.tsx                    # React 19 entry point
 ├── AGENTS.md                       # Universal AI coding-agent testing & error-recovery workflow
+├── Build Bumping Man AAB.desktop   # Double-click launcher for the Linux AAB Builder GUI
+├── build-aab-gui.py                # Dark-themed Linux GUI builder (live debug console & repair)
+├── build-aab-linux.sh              # Linux AAB builder bootstrap & zenity/terminal fallback
+├── bumping-man-aab-builder.desktop.template # Desktop/menu shortcut template for AAB Builder
 ├── BumpingMan1.apk                 # Ready-to-install Android APK (debug-signed, API 22+)
 ├── bun.lock                        # Locked Bun dependency graph for CI
-├── capacitor.config.json           # Capacitor 6 Android bridge settings
+├── capacitor.config.json           # Capacitor 8 Android bridge settings
 ├── index.html                      # Viewport, meta tags & arcade Google Fonts
 ├── LICENSE                         # MIT License
 ├── metadata.json                   # App metadata
 ├── package.json                    # Dependencies & web/Android build scripts
+├── Play Bumping Man.desktop        # Double-click Linux Mint desktop game launcher
+├── play-bumping-man-linux.py       # Offline localhost server + standalone window launcher
+├── play-bumping-man-linux.sh       # Linux Mint desktop bootstrap & crash-log wrapper
+├── play-bumping-man.desktop.template # Desktop/menu shortcut template for playing the game
 ├── tsconfig.json                   # Strict TypeScript compiler configuration
 └── vite.config.ts                  # Vite + Tailwind v4 build configuration
 ```
@@ -360,6 +393,7 @@ Inspect every captured PNG visually and verify zero uncaught `pageerror` or `404
 - **CI fails on `bun install --frozen-lockfile`**: Run `bun install` locally and commit the updated `bun.lock`.
 - **Capacitor CLI fails with Node/TS config error**: Keep `@capacitor/*` on `^8.7.0` (matches Gradle `8.14.3` / AGP `8.13.0` / API `36`) and keep configuration in `capacitor.config.json` rather than `.ts`.
 - **APK/AAB build fails**: Confirm `java -version` prints Java 21, `ANDROID_HOME` points to your Android SDK with `platforms;android-36` and `build-tools;36.0.0`, and run `chmod +x android/gradlew`.
+- **Double-clicking a `.desktop` file on Linux Mint does nothing**: ZIP downloads strip executable bits. Run `chmod +x` on the `.desktop` and matching `.sh`/`.py` files inside your folder (e.g. `~/Downloads/Bumpingman-main`), then click **Mark Executable** / **Allow Launching** if prompted.
 
 ---
 

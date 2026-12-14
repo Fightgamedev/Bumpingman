@@ -1,0 +1,27 @@
+# Bumping Man — Linux Mint Desktop Shortcut Template
+#
+# HOW TO PUT "PLAY BUMPING MAN" ON YOUR DESKTOP OR APP MENU:
+#   1. Copy this file:
+#        cp play-bumping-man.desktop.template ~/Desktop/"Play Bumping Man.desktop"
+#        (or ~/.local/share/applications/bumping-man.desktop to add it to your Mint Menu)
+#   2. Replace every "/path/to/bumping-man" with your real folder path
+#      (for example: /home/cody/Downloads/Bumpingman-main).
+#   3. Make it runnable once:
+#        chmod +x ~/Desktop/"Play Bumping Man.desktop"
+#   4. Double-click it! On Linux Mint / GNOME, click "Mark Executable" or "Allow Launching" if asked.
+
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Play Bumping Man
+GenericName=3D Arcade Runner
+Comment=Launch Bumping Man (ぶつかり男) in its own Linux Mint desktop window
+Path=/path/to/bumping-man
+Exec=bash "/path/to/bumping-man/play-bumping-man-linux.sh"
+Icon=/path/to/bumping-man/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+# Fallback system icon:
+# Icon=applications-games
+Terminal=false
+StartupNotify=false
+Categories=Game;ArcadeGame;ActionGame;
+Keywords=bumping-man;arcade;3d;game;tokyo;

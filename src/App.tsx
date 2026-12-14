@@ -47,6 +47,15 @@ import {
 } from './components/Modals';
 import { SuperFinishGoalModal } from './components/SuperFinishGoalModal';
 import { soundEngine } from './audio/soundEngine';
+import { useDesktopGamepad } from './utils/desktopGamepad';
+
+const STAGE_HOTKEYS: LevelId[] = [
+  'tokyo-station',
+  'shinjuku-express',
+  'kyoto-samurai',
+  'osaka-dotonbori',
+  'shibuya-crossing',
+];
 
 function makeInitialHud(
   levelId: LevelId = 'tokyo-station',
@@ -488,10 +497,63 @@ function BumpingManApp() {
     });
   }, []);
 
+  const savedVolumesRef = useRef<{ sfx: number; ambience: number }>({
+    sfx: settings.sfxVolume > 0 ? settings.sfxVolume : 0.85,
+    ambience: settings.ambienceVolume > 0 ? settings.ambienceVolume : 0.55,
+  });
+
+  const handleToggleMute = useCallback(() => {
+    setSettings((prev) => {
+      const isMuted = prev.sfxVolume <= 0.001 && prev.ambienceVolume <= 0.001;
+      if (!isMuted) {
+        savedVolumesRef.current = {
+          sfx: prev.sfxVolume,
+          ambience: prev.ambienceVolume,
+        };
+      }
+      const next: GameSettings = isMuted
+        ? {
+            ...prev,
+            sfxVolume: savedVolumesRef.current.sfx || 0.85,
+            ambienceVolume: savedVolumesRef.current.ambience || 0.55,
+          }
+        : { ...prev, sfxVolume: 0, ambienceVolume: 0 };
+      saveSettings(next);
+      engineRef.current?.updateSettings(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.code === 'F11' || (e.code === 'Enter' && e.altKey)) {
+        e.preventDefault();
+        handleToggleFullscreen();
+        return;
+      }
+
+      if (e.code === 'KeyM' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handleToggleMute();
+        return;
+      }
+
       if (e.code === 'Escape' || e.code === 'KeyP') {
-        if (screen === 'playing') {
+        if (activeModal && e.code === 'Escape') {
+          setActiveModal(null);
+        } else if (screen === 'playing') {
           handlePause();
         } else if (screen === 'paused' && !activeModal) {
           handleResume();
@@ -500,16 +562,31 @@ function BumpingManApp() {
         handleCycleRadio();
       } else if (
         (e.code === 'Enter' || e.code === 'Space') &&
-        screen === 'menu' &&
+        (screen === 'menu' || screen === 'gameover') &&
         !activeModal
       ) {
         e.preventDefault();
         handleStartGame();
+      } else if (screen === 'menu' && !activeModal && e.code.startsWith('Digit')) {
+        const idx = Number(e.code.slice(5)) - 1;
+        if (idx >= 0 && idx < STAGE_HOTKEYS.length) {
+          handleSelectLevel(STAGE_HOTKEYS[idx]);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, activeModal, handlePause, handleResume, handleCycleRadio, handleStartGame]);
+  }, [
+    screen,
+    activeModal,
+    handlePause,
+    handleResume,
+    handleCycleRadio,
+    handleStartGame,
+    handleSelectLevel,
+    handleToggleMute,
+    handleToggleFullscreen,
+  ]);
 
   const handleJoystickMove = useCallback((nx: number, ny: number) => {
     engineRef.current?.setJoystickVector(nx, ny);
@@ -534,6 +611,24 @@ function BumpingManApp() {
   const handleFeverPress = useCallback(() => {
     engineRef.current?.triggerFeverBlast();
   }, []);
+
+  useDesktopGamepad({
+    getScreen: () => screen,
+    hasModal: () => Boolean(activeModal),
+    onJoystickMove: handleJoystickMove,
+    onStepLane: handleStepLane,
+    onJump: handleJumpPress,
+    onSlide: handleSlidePress,
+    onBump: handleBumpPress,
+    onFever: handleFeverPress,
+    onPauseToggle: () => {
+      if (screen === 'playing') handlePause();
+      else if (screen === 'paused') handleResume();
+    },
+    onStartOrRestart: () => handleStartGame(),
+    onCycleRadio: handleCycleRadio,
+    onCloseModal: () => setActiveModal(null),
+  });
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-slate-950">
