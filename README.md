@@ -70,22 +70,21 @@ This runs `npm run build` (automatically excluding unused `public/assets/aistudi
 
 Google Play requires a digitally signed **Android App Bundle (`.aab`)** targeting **Android 16 (API 36)** (`minSdk 24`, portrait orientation, R8 minification enabled).
 
-#### Easiest Way on Linux: Double-Click Wizard (`build-aab-linux.sh`)
+#### Easiest Way on Linux: Double-Click GUI Builder (`build-aab-gui.py` + `build-aab-linux.sh`)
 
-You do **not** need to install Android Studio or memorize commands. Just use the included wizard:
+You do **not** need to install Android Studio or memorize commands. Double-clicking **`Build Bumping Man AAB.desktop`** (or running `build-aab-linux.sh`) opens a dark-themed **GUI window with a live color-coded Debug Console** (uses GTK 3 or Tkinter automatically, falling back to `zenity`/terminal if neither is installed):
 
-1. **One-time setup** (Linux disables running downloaded scripts by default):
-   - In your terminal inside this project folder, run:
+1. **One-time setup & launch** (Linux disables running downloaded ZIP files by default):
+   - Open a terminal and run:
      ```bash
-     chmod +x build-aab-linux.sh "Build Bumping Man AAB.desktop"
+     cd ~/Downloads/Bumpingman-main && chmod +x build-aab-linux.sh build-aab-gui.py "Build Bumping Man AAB.desktop" && bash build-aab-linux.sh
      ```
-   - *(Or right-click `build-aab-linux.sh` → **Properties** → **Permissions** → enable **Allow executing file as program**.)*
-2. **Double-click** **`Build Bumping Man AAB.desktop`** (right-click → **Allow Launching** on GNOME/Ubuntu if prompted) — or double-click **`build-aab-linux.sh`** and choose **Run**.
+2. **After that**, you can just **double-click** **`Build Bumping Man AAB.desktop`** (click **Mark Executable** / **Allow Launching** if prompted).
+3. Inside the GUI window:
+   - Click **Check & Repair Files** to fix permissions, inspect required project/model files, restore missing files from `git` or a GitHub ZIP archive, repair `android/local.properties`, and download missing **Node.js 22**, **Java 21**, and **Android SDK 36** into `~/.local/share/bumping-man-tools/`.
+   - Pick a safe folder outside the repo to create (or reuse) `bumping-man-upload.jks` (`chmod 600`).
+   - Click **Build Signed AAB** and watch every step live in the **Debug Console** (with **Errors only**, **Copy Log**, **Save Log**, and **Stop** controls). Passwords are scrubbed from all console/log output and never saved to disk.
    - *(Want a shortcut directly on your Desktop or in your Linux app menu? Copy `bumping-man-aab-builder.desktop.template` to `~/Desktop/` or `~/.local/share/applications/` as `.desktop`, replace `/path/to/bumping-man` with your folder path, and run `chmod +x` on it.)*
-3. Follow the popup wizard (it automatically falls back to terminal prompts if popup tools aren't installed). It will:
-   - Automatically download missing **Node.js 22**, **Java 21**, and **Android SDK 36** into `~/.local/share/bumping-man-tools/` (no `sudo` or Android Studio needed).
-   - Let you pick a safe folder outside the repo to create (or reuse) `bumping-man-upload.jks` with `chmod 600` permissions.
-   - Build, sign (using temporary in-memory variables—passwords are never saved or logged), verify, and open the folder containing your ready-to-upload `bumping-man-release-v1.0.0.aab`.
 
 #### Manual / GitHub Actions Options
 

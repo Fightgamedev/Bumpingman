@@ -2,8 +2,9 @@
 Type=Application
 Version=1.0
 Name=Build Bumping Man AAB
-Comment=Create your signing key and build a verified Google Play .aab for Bumping Man
-Exec=sh -c 'dir="$(dirname "$1")"; exec "$dir/build-aab-linux.sh"' _ %k
+Comment=Open the Bumping Man AAB Builder GUI with live debug console & missing-file repair
+Exec=sh -c 'p="$1"; case "$p" in file://*) p="${p#file://}"; p="$(printf "%b" "$(printf "%s" "$p" | sed "s/%/\\\\x/g")")";; esac; dir="$(dirname "$p")"; exec bash "$dir/build-aab-linux.sh"' _ %k
 Icon=package-x-generic
 Terminal=false
+StartupNotify=false
 Categories=Development;Game;

@@ -865,12 +865,92 @@ step_verify_and_export_aab() {
 # Main
 # ---------------------------------------------------------------------------
 
+auto_repair_permissions() {
+  for rel in "build-aab-linux.sh" "build-aab-gui.py" "Build Bumping Man AAB.desktop" "android/gradlew"; do
+    local fp="$PROJECT_DIR/$rel"
+    if [ -f "$fp" ] && [ ! -x "$fp" ]; then
+      chmod +x "$fp" 2>/dev/null || true
+    fi
+  done
+}
+
+check_required_project_files() {
+  local missing=()
+  local req
+  for req in \
+    "package.json" \
+    "vite.config.ts" \
+    "tsconfig.json" \
+    "capacitor.config.json" \
+    "index.html" \
+    "src/App.tsx" \
+    "src/main.tsx" \
+    "android/build.gradle" \
+    "android/app/build.gradle" \
+    "android/gradlew" \
+    "android/gradle/wrapper/gradle-wrapper.jar" \
+    "android/gradle/wrapper/gradle-wrapper.properties" \
+    "public/assets/models/bumping_man.glb" \
+    "public/assets/models/npc_headphone_guy.glb" \
+    "public/assets/models/npc_ramen_customer.glb" \
+    "public/assets/models/npc_salaryman.glb" \
+    "public/assets/models/npc_tourist.glb"; do
+    if [ ! -f "$PROJECT_DIR/$req" ]; then
+      missing+=("$req")
+    fi
+  done
+
+  if [ "${#missing[@]}" -gt 0 ]; then
+    local list_text=""
+    for req in "${missing[@]}"; do
+      list_text="${list_text}\n• ${req}"
+    done
+    ui_error "Missing Project Files (${#missing[@]})" \
+      "Some files needed to build $APP_NAME are missing from:\n$PROJECT_DIR\n${list_text}\n\nPlease re-download the full repository ZIP (or run build-aab-gui.py and click 'Check & Repair Files' to restore missing files automatically)."
+    return 1
+  fi
+  return 0
+}
+
+launch_gui_if_available() {
+  local gui_script="$PROJECT_DIR/build-aab-gui.py"
+  if [ "$HAS_GUI" = "true" ] && has_cmd python3 && [ -f "$gui_script" ]; then
+    if python3 "$gui_script" --can-gui >/dev/null 2>&1; then
+      local gui_err_log="/tmp/bumping-man-gui-launch.log"
+      : > "$gui_err_log"
+      chmod 600 "$gui_err_log" 2>/dev/null || true
+      if python3 "$gui_script" 2>>"$gui_err_log"; then
+        exit 0
+      fi
+      local gui_rc=$?
+      log_msg "GUI exited with code $gui_rc"
+      if [ -s "$gui_err_log" ]; then
+        cat "$gui_err_log" >> "$LOG_FILE"
+        ui_error "GUI Window Error" "The GUI builder exited with an error (code $gui_rc).\nFalling back to the wizard mode — see the log for details."
+      fi
+    fi
+  fi
+}
+
 main() {
+  auto_repair_permissions
+
+  local force_cli="false"
   case "${1:-}" in
     --help|-h)
-      echo "Usage: ./build-aab-linux.sh [--check-only]"
-      echo "Double-click this script (or 'Build Bumping Man AAB.desktop') to build a signed Google Play .aab."
+      echo "Usage: ./build-aab-linux.sh [--gui | --cli | --check-only]"
+      echo "Double-click this script (or 'Build Bumping Man AAB.desktop') to open the GUI builder with a live debug console."
       exit 0
+      ;;
+    --cli)
+      force_cli="true"
+      ;;
+    --gui)
+      if has_cmd python3 && [ -f "$PROJECT_DIR/build-aab-gui.py" ]; then
+        exec python3 "$PROJECT_DIR/build-aab-gui.py"
+      fi
+      echo "Python 3 GUI (build-aab-gui.py) is not available." >&2
+      exit 1
       ;;
     --check-only)
       echo "UI mode: $UI_MODE (GUI available: $HAS_GUI)"
@@ -879,12 +959,19 @@ main() {
       echo "Java 21: $(find_valid_java || echo 'not installed')"
       echo "Node 20+: $(find_valid_node_bin || echo 'not installed')"
       echo "Android SDK $ANDROID_COMPILE_SDK: $(find_valid_sdk || echo 'not installed')"
+      if has_cmd python3 && [ -f "$PROJECT_DIR/build-aab-gui.py" ]; then
+        python3 "$PROJECT_DIR/build-aab-gui.py" --check-only
+      fi
       exit 0
       ;;
   esac
 
-  ensure_interactive
   init_log
+  if [ "$force_cli" != "true" ]; then
+    launch_gui_if_available
+  fi
+
+  ensure_interactive
   TMP_DIR="$(mktemp -d /tmp/bumping-man-tmp.XXXXXX)"
 
   if [ ! -f "$PROJECT_DIR/package.json" ] || [ ! -d "$PROJECT_DIR/android" ]; then
@@ -892,8 +979,10 @@ main() {
     exit 1
   fi
 
+  check_required_project_files || exit 1
+
   if ! ui_confirm "$APP_NAME — Google Play Builder" \
-    "This wizard will create a signed Google Play .aab file for $APP_NAME ($APP_ID).\n\nSteps:\n1. Check/install Node.js, Java 21, and Android SDK $ANDROID_COMPILE_SDK (first run only)\n2. Pick a safe folder for your private upload key\n3. Build, sign, and verify your .aab file\n\nReady to start?"; then
+    "This wizard will create a signed Google Play .aab file for $APP_NAME ($APP_ID).\n\nSteps:\n1. Check/install Node.js, Java 21, and Android SDK $ANDROID_COMPILE_SDK (first run only)\n2. Pick a safe folder for your private upload key\n3. Build, sign, and verify your .aab file\n\nTip: Install 'python3-gi' (GTK 3) or 'python3-tk' to enable the full live Debug Console window.\n\nReady to start?"; then
     exit 0
   fi
 
