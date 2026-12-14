@@ -68,13 +68,32 @@ This runs `npm run build` (automatically excluding unused `public/assets/aistudi
 
 ### Build a Signed Google Play Release `.aab` (`com.bumpingman.arcade` · v1.0.0)
 
-Google Play requires a digitally signed **Android App Bundle (`.aab`)** targeting **Android 16 (API 36)** (`minSdk 24`, portrait orientation, R8 minification enabled):
+Google Play requires a digitally signed **Android App Bundle (`.aab`)** targeting **Android 16 (API 36)** (`minSdk 24`, portrait orientation, R8 minification enabled).
+
+#### Easiest Way on Linux: Double-Click Wizard (`build-aab-linux.sh`)
+
+You do **not** need to install Android Studio or memorize commands. Just use the included wizard:
+
+1. **One-time setup** (Linux disables running downloaded scripts by default):
+   - In your terminal inside this project folder, run:
+     ```bash
+     chmod +x build-aab-linux.sh "Build Bumping Man AAB.desktop"
+     ```
+   - *(Or right-click `build-aab-linux.sh` → **Properties** → **Permissions** → enable **Allow executing file as program**.)*
+2. **Double-click** **`Build Bumping Man AAB.desktop`** (right-click → **Allow Launching** on GNOME/Ubuntu if prompted) — or double-click **`build-aab-linux.sh`** and choose **Run**.
+   - *(Want a shortcut directly on your Desktop or in your Linux app menu? Copy `bumping-man-aab-builder.desktop.template` to `~/Desktop/` or `~/.local/share/applications/` as `.desktop`, replace `/path/to/bumping-man` with your folder path, and run `chmod +x` on it.)*
+3. Follow the popup wizard (it automatically falls back to terminal prompts if popup tools aren't installed). It will:
+   - Automatically download missing **Node.js 22**, **Java 21**, and **Android SDK 36** into `~/.local/share/bumping-man-tools/` (no `sudo` or Android Studio needed).
+   - Let you pick a safe folder outside the repo to create (or reuse) `bumping-man-upload.jks` with `chmod 600` permissions.
+   - Build, sign (using temporary in-memory variables—passwords are never saved or logged), verify, and open the folder containing your ready-to-upload `bumping-man-release-v1.0.0.aab`.
+
+#### Manual / GitHub Actions Options
 
 1. **Create & back up your private Upload Keystore** on your own computer (never commit `.jks`/`.keystore`/`keystore.properties` to Git):
    ```bash
    keytool -genkeypair -v -keystore bumping-man-upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
    ```
-2. **Build & sign via GitHub Actions (recommended)**:
+2. **Build & sign via GitHub Actions**:
    - In GitHub, open **Settings → Secrets and variables → Actions** and add:
      - `ANDROID_KEYSTORE_BASE64` (base64-encoded contents of `bumping-man-upload.jks`)
      - `ANDROID_KEYSTORE_PASSWORD`

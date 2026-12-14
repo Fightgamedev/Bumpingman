@@ -1,0 +1,30 @@
+# Bumping Man — Desktop Launcher Template (Linux)
+#
+# HOW TO USE:
+#   1. Copy this file to your Desktop or app menu folder:
+#        cp bumping-man-aab-builder.desktop.template ~/Desktop/bumping-man-aab-builder.desktop
+#        (or ~/.local/share/applications/bumping-man-aab-builder.desktop to show in your app menu)
+#   2. Replace every "/path/to/bumping-man" below with the real full path to your project folder
+#      (for example: /home/yourname/Projects/bumping-man).
+#   3. Mark it runnable once:
+#        chmod +x ~/Desktop/bumping-man-aab-builder.desktop
+#   4. On GNOME / Ubuntu, right-click the desktop icon and choose "Allow Launching".
+#
+# Note: Terminal=false lets popup dialogs (zenity/kdialog) open cleanly. If no popup tool is
+# installed, build-aab-linux.sh automatically launches inside your Linux terminal.
+
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Bumping Man AAB Builder
+GenericName=Android Release Builder
+Comment=Create your signing key and build a signed Google Play .aab for Bumping Man
+Path=/path/to/bumping-man
+Exec=bash "/path/to/bumping-man/build-aab-linux.sh"
+Icon=/path/to/bumping-man/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+# Fallback icon if you prefer a generic system icon:
+# Icon=package-x-generic
+Terminal=false
+StartupNotify=false
+Categories=Development;Game;
+Keywords=android;aab;google-play;capacitor;bumping-man;

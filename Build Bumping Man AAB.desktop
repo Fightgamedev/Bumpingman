@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Build Bumping Man AAB
+Comment=Create your signing key and build a verified Google Play .aab for Bumping Man
+Exec=sh -c 'dir="$(dirname "$1")"; exec "$dir/build-aab-linux.sh"' _ %k
+Icon=package-x-generic
+Terminal=false
+Categories=Development;Game;
