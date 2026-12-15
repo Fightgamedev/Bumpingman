@@ -868,6 +868,7 @@ export interface GameSettings {
   cameraSensitivity: number; // 0.4 to 1.8
   sfxVolume: number; // 0 to 1
   ambienceVolume: number; // 0 to 1
+  voiceVolume: number; // 0 to 1
   showTargetIndicators: boolean;
   haptics: boolean;
   voiceOvers: boolean;
@@ -880,6 +881,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   cameraSensitivity: 1.0,
   sfxVolume: 0.85,
   ambienceVolume: 0.55,
+  voiceVolume: 1.0,
   showTargetIndicators: true,
   haptics: true,
   voiceOvers: true,

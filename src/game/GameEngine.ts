@@ -564,9 +564,9 @@ export class GameEngine {
     this.callbacks = callbacks;
     haptics.setEnabled(settings.haptics);
     voiceOverEngine.setEnabled(settings.voiceOvers);
-    voiceOverEngine.setVolume(settings.sfxVolume);
+    voiceOverEngine.setVolume(settings.voiceVolume);
     npcVoiceSfxManager.setEnabled(settings.voiceOvers);
-    npcVoiceSfxManager.setVolume(settings.sfxVolume);
+    npcVoiceSfxManager.setVolume(settings.voiceVolume);
 
     const glProbe = (() => {
       try {
@@ -927,7 +927,11 @@ export class GameEngine {
 
     this.safeCompileScene();
 
-    soundEngine.setVolumes(settings.sfxVolume, settings.ambienceVolume);
+    soundEngine.setVolumes(
+      settings.sfxVolume,
+      settings.ambienceVolume,
+      settings.voiceVolume
+    );
     soundEngine.setRadioStation(settings.radioStation ?? 'city-pop', false);
     this.resourceManifestReport = this.verifyResourceManifest(
       textureManifestCheck.items,
@@ -1007,15 +1011,19 @@ export class GameEngine {
     const fpsChanged = next.showFpsCounter !== this.settings.showFpsCounter;
     const radioChanged = next.radioStation !== this.settings.radioStation;
     this.settings = next;
-    soundEngine.setVolumes(next.sfxVolume, next.ambienceVolume);
+    soundEngine.setVolumes(
+      next.sfxVolume,
+      next.ambienceVolume,
+      next.voiceVolume
+    );
     if (radioChanged && next.radioStation) {
       soundEngine.setRadioStation(next.radioStation, true);
     }
     haptics.setEnabled(next.haptics);
     voiceOverEngine.setEnabled(next.voiceOvers);
-    voiceOverEngine.setVolume(next.sfxVolume);
+    voiceOverEngine.setVolume(next.voiceVolume);
     npcVoiceSfxManager.setEnabled(next.voiceOvers);
-    npcVoiceSfxManager.setVolume(next.sfxVolume);
+    npcVoiceSfxManager.setVolume(next.voiceVolume);
     this.npcManager.setIndicatorsVisible(next.showTargetIndicators);
     if (qualityChanged) {
       this.applyQualityPreset(next.qualityPreset);
@@ -1500,6 +1508,10 @@ export class GameEngine {
         voiceOverEngine.playMilestone('kawaii_intro');
       } else if (this.currentLevel.characterId === 'samurai') {
         voiceOverEngine.playMilestone('samurai_intro');
+      } else if (this.currentLevel.characterId === 'american_gaijin') {
+        voiceOverEngine.playMilestone('gaijin_intro');
+      } else {
+        voiceOverEngine.playMilestone('default_intro');
       }
     }
 
@@ -4118,7 +4130,7 @@ export class GameEngine {
       voiceOverEngine.playMilestone(voiceMilestone);
     } else if (isKawaii && !isChikan && npc.archetype !== 'sumo') {
       const nowMs = performance.now();
-      if (nowMs - this.lastKawaiiVoiceAt > 4200) {
+      if (nowMs - this.lastKawaiiVoiceAt > 3000) {
         this.lastKawaiiVoiceAt = nowMs;
         voiceOverEngine.playMilestone('kawaii_bump');
       } else {
@@ -4130,10 +4142,10 @@ export class GameEngine {
       }
     } else if (isSamurai && !isChikan && npc.archetype !== 'sumo') {
       const nowMs = performance.now();
-      if (npc.archetype === 'ninja' && nowMs - this.lastKawaiiVoiceAt > 2600) {
+      if (npc.archetype === 'ninja' && nowMs - this.lastKawaiiVoiceAt > 2200) {
         this.lastKawaiiVoiceAt = nowMs;
         voiceOverEngine.playMilestone('samurai_slash');
-      } else if (nowMs - this.lastKawaiiVoiceAt > 3600) {
+      } else if (nowMs - this.lastKawaiiVoiceAt > 2800) {
         this.lastKawaiiVoiceAt = nowMs;
         voiceOverEngine.playMilestone(
           isPerfect || isDashing ? 'samurai_slash' : 'samurai_bump'
@@ -4151,7 +4163,7 @@ export class GameEngine {
       npc.archetype !== 'sumo'
     ) {
       const nowMs = performance.now();
-      if (nowMs - this.lastKawaiiVoiceAt > 3800) {
+      if (nowMs - this.lastKawaiiVoiceAt > 2900) {
         this.lastKawaiiVoiceAt = nowMs;
         voiceOverEngine.playMilestone('drunk_bump');
       } else {
@@ -4163,7 +4175,7 @@ export class GameEngine {
       }
     } else if (isGaijin && !isChikan && npc.archetype !== 'sumo' && !lostGearPiece) {
       const nowMs = performance.now();
-      if (nowMs - this.lastKawaiiVoiceAt > 4000) {
+      if (nowMs - this.lastKawaiiVoiceAt > 3000) {
         this.lastKawaiiVoiceAt = nowMs;
         voiceOverEngine.playMilestone('gaijin_bump');
       } else {
@@ -4174,11 +4186,20 @@ export class GameEngine {
         );
       }
     } else if (!isChikan && npc.archetype !== 'sumo' && !lostGearPiece) {
-      npcVoiceSfxManager.playNpcBumpReaction(
-        npc.archetype,
-        this.currentLevel.characterId,
-        bumpLine
-      );
+      const nowMs = performance.now();
+      if (
+        this.currentLevel.characterId === 'bumping_man' &&
+        nowMs - this.lastKawaiiVoiceAt > 3100
+      ) {
+        this.lastKawaiiVoiceAt = nowMs;
+        voiceOverEngine.playMilestone('default_bump');
+      } else {
+        npcVoiceSfxManager.playNpcBumpReaction(
+          npc.archetype,
+          this.currentLevel.characterId,
+          bumpLine
+        );
+      }
     }
 
     // Mass-scaled multi-axis trauma screen shake via NPCPhysicsController + micro hitstop + warm flash light!

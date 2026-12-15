@@ -3,6 +3,8 @@ import { soundEngine } from './soundEngine';
 export type VoicePersona = 'default' | 'kawaii' | 'samurai' | 'drunk' | 'gaijin';
 
 export type VoiceMilestoneId =
+  | 'default_intro'
+  | 'default_bump'
   | 'combo_3'
   | 'combo_5'
   | 'combo_8'
@@ -25,6 +27,7 @@ export type VoiceMilestoneId =
   | 'drunk_edge'
   | 'drunk_intro_warn'
   | 'drunk_vomit'
+  | 'gaijin_intro'
   | 'gaijin_bump'
   | 'gaijin_gear_break'
   | 'gaijin_rage'
@@ -60,62 +63,119 @@ const VOWEL = {
 } as const;
 
 const DEFAULT_CLIPS: Record<VoiceMilestoneId, VoiceClipDef> = {
-  combo_3: {
-    jpTexts: ['すごいぞ！', 'その調子だ！', 'よっしゃあ！'],
-    rate: 1.16,
-    pitch: 1.16,
-    duckSec: 0.85,
+  default_intro: {
+    jpTexts: [
+      'おっす！東京駅の肩こり整体師、出動だぜ！',
+      '俺じゃない、重力が勝手にぶつかるんだ！',
+      '満員電車ダイエット、ただいま開始っ！',
+    ],
+    rate: 1.14,
+    pitch: 1.12,
+    duckSec: 1.65,
     fallbackSyllables: [
-      { ...VOWEL.u, pitch: 220, dur: 0.11, fricative: true },
-      { ...VOWEL.o, pitch: 270, dur: 0.14 },
-      { ...VOWEL.i, pitch: 310, dur: 0.2 },
+      { ...VOWEL.o, pitch: 215, dur: 0.1 },
+      { ...VOWEL.u, pitch: 255, dur: 0.11, fricative: true },
+      { ...VOWEL.a, pitch: 295, dur: 0.12 },
+      { ...VOWEL.i, pitch: 330, dur: 0.16 },
+      { ...VOWEL.e, pitch: 280, dur: 0.18 },
+    ],
+  },
+  default_bump: {
+    jpTexts: [
+      'すいません、肩が勝手に！',
+      '俺じゃない！風が吹いたんだ！',
+      'はい、整体一発サービス！',
+      'あちゃー、重力強すぎっ！',
+      'ごめん、鳩のせいだぜ！',
+    ],
+    rate: 1.18,
+    pitch: 1.15,
+    duckSec: 1.05,
+    fallbackSyllables: [
+      { ...VOWEL.u, pitch: 225, dur: 0.09, fricative: true },
+      { ...VOWEL.i, pitch: 270, dur: 0.1 },
+      { ...VOWEL.a, pitch: 320, dur: 0.13 },
+      { ...VOWEL.e, pitch: 285, dur: 0.15 },
+    ],
+  },
+  combo_3: {
+    jpTexts: [
+      'よっしゃあ！肩こりスッキリ！',
+      'おっと、手がすべって三連発！',
+      '全部、地球の自転のせいだぜ！',
+    ],
+    rate: 1.18,
+    pitch: 1.18,
+    duckSec: 1.15,
+    fallbackSyllables: [
+      { ...VOWEL.o, pitch: 235, dur: 0.1 },
+      { ...VOWEL.a, pitch: 285, dur: 0.12 },
+      { ...VOWEL.i, pitch: 335, dur: 0.14 },
+      { ...VOWEL.a, pitch: 365, dur: 0.18 },
     ],
   },
   combo_5: {
-    jpTexts: ['東京大暴走！すごいぞ！', '誰にも止められないぜ！'],
+    jpTexts: [
+      '東京駅ボウリング、ストライクだぜ！',
+      '会社遅刻しそうだけど止まらねーっ！',
+      '社長！これも業務です！',
+    ],
     rate: 1.18,
-    pitch: 1.18,
-    duckSec: 1.05,
+    pitch: 1.2,
+    duckSec: 1.35,
     fallbackSyllables: [
-      { ...VOWEL.o, pitch: 235, dur: 0.12 },
-      { ...VOWEL.u, pitch: 255, dur: 0.1 },
-      { ...VOWEL.o, pitch: 300, dur: 0.14 },
-      { ...VOWEL.i, pitch: 340, dur: 0.2 },
+      { ...VOWEL.o, pitch: 245, dur: 0.11 },
+      { ...VOWEL.u, pitch: 275, dur: 0.1 },
+      { ...VOWEL.o, pitch: 320, dur: 0.13 },
+      { ...VOWEL.i, pitch: 360, dur: 0.18 },
     ],
   },
   combo_8: {
-    jpTexts: ['朝の満員電車をぶっ飛ばせ！', '絶好調だぜ！'],
+    jpTexts: [
+      '誰が俺の肩にバネ入れたんだよ！',
+      '朝の通勤ラッシュ、俺が優勝だぜ！',
+      '駅長さん、俺にグリーン車ください！',
+    ],
     rate: 1.2,
-    pitch: 1.2,
-    duckSec: 1.15,
+    pitch: 1.22,
+    duckSec: 1.4,
     fallbackSyllables: [
-      { ...VOWEL.a, pitch: 250, dur: 0.11 },
-      { ...VOWEL.a, pitch: 295, dur: 0.13 },
-      { ...VOWEL.i, pitch: 335, dur: 0.13 },
-      { ...VOWEL.o, pitch: 310, dur: 0.2 },
+      { ...VOWEL.a, pitch: 260, dur: 0.11 },
+      { ...VOWEL.a, pitch: 305, dur: 0.12 },
+      { ...VOWEL.i, pitch: 350, dur: 0.13 },
+      { ...VOWEL.o, pitch: 325, dur: 0.2 },
     ],
   },
   combo_10: {
-    jpTexts: ['ぶつかり名人！最高だ！', 'お前が東京一のぶつかり男だ！'],
-    rate: 1.18,
-    pitch: 1.22,
-    duckSec: 1.25,
+    jpTexts: [
+      '東京一の肩パン王、ここに爆誕！',
+      'ママ見てるかー！俺、有名人だぞー！',
+      'ぶつかり人間国宝に申請だぜ！',
+    ],
+    rate: 1.2,
+    pitch: 1.24,
+    duckSec: 1.5,
     fallbackSyllables: [
-      { ...VOWEL.a, pitch: 250, dur: 0.11 },
-      { ...VOWEL.u, pitch: 285, dur: 0.1, fricative: true },
-      { ...VOWEL.a, pitch: 355, dur: 0.24 },
+      { ...VOWEL.a, pitch: 265, dur: 0.11 },
+      { ...VOWEL.u, pitch: 300, dur: 0.1, fricative: true },
+      { ...VOWEL.o, pitch: 345, dur: 0.13 },
+      { ...VOWEL.a, pitch: 380, dur: 0.22 },
     ],
   },
   combo_15: {
-    jpTexts: ['伝説のぶつかり男！神ワザだ！', '無敵の東京駅制覇！'],
+    jpTexts: [
+      '伝説の肩こりバスター！全員成仏！',
+      'もう俺が山手線の先頭車両だぜ！',
+      'ノーベル物理賞、もらいにいくぜー！',
+    ],
     rate: 1.2,
-    pitch: 1.24,
-    duckSec: 1.35,
+    pitch: 1.26,
+    duckSec: 1.6,
     fallbackSyllables: [
-      { ...VOWEL.a, pitch: 265, dur: 0.11, fricative: true },
-      { ...VOWEL.i, pitch: 305, dur: 0.1 },
-      { ...VOWEL.o, pitch: 355, dur: 0.15 },
-      { ...VOWEL.a, pitch: 380, dur: 0.24 },
+      { ...VOWEL.a, pitch: 275, dur: 0.11, fricative: true },
+      { ...VOWEL.i, pitch: 315, dur: 0.1 },
+      { ...VOWEL.o, pitch: 365, dur: 0.14 },
+      { ...VOWEL.a, pitch: 405, dur: 0.22 },
     ],
   },
   sumo_smash: {
@@ -155,58 +215,77 @@ const DEFAULT_CLIPS: Record<VoiceMilestoneId, VoiceClipDef> = {
     ],
   },
   kawaii_intro: {
-    jpTexts: ['原宿女子高生、出発進行〜っ！', '遅刻しちゃう〜！みんな避けてねっ！'],
+    jpTexts: [
+      'きゃはっ！遅刻だもん、青春タックルいくよ〜！',
+      'タピオカ落としたから全員アウトね〜！',
+      'かわいくぶつかれば全部セーフっしょ〜！',
+    ],
     rate: 1.2,
-    pitch: 1.76,
-    duckSec: 1.15,
+    pitch: 1.72,
+    duckSec: 1.55,
     fallbackSyllables: [
-      { ...VOWEL.a, pitch: 310, dur: 0.1 },
-      { ...VOWEL.i, pitch: 350, dur: 0.12 },
-      { ...VOWEL.u, pitch: 330, dur: 0.1 },
-      { ...VOWEL.a, pitch: 380, dur: 0.2 },
+      { ...VOWEL.a, pitch: 325, dur: 0.1 },
+      { ...VOWEL.i, pitch: 370, dur: 0.11 },
+      { ...VOWEL.u, pitch: 350, dur: 0.1 },
+      { ...VOWEL.a, pitch: 410, dur: 0.19 },
     ],
   },
   kawaii_bump: {
-    jpTexts: ['えいっ！かわい〜！', 'きゅんっ！ごめんね〜！', 'ぴょんっ！通してくださーい！'],
+    jpTexts: [
+      'えいっ！これぞ乙女パワーっ！',
+      'ごめんね〜、かわいく吹っ飛んで！',
+      'ぴょんっ！校則違反じゃな〜い！',
+      'きゃはっ！肩がツンデレっ！',
+    ],
     rate: 1.22,
-    pitch: 1.78,
-    duckSec: 0.85,
+    pitch: 1.76,
+    duckSec: 1.0,
     fallbackSyllables: [
-      { ...VOWEL.e, pitch: 320, dur: 0.09 },
-      { ...VOWEL.i, pitch: 360, dur: 0.12 },
-      { ...VOWEL.a, pitch: 390, dur: 0.18 },
+      { ...VOWEL.e, pitch: 335, dur: 0.09 },
+      { ...VOWEL.i, pitch: 380, dur: 0.12 },
+      { ...VOWEL.a, pitch: 420, dur: 0.17 },
     ],
   },
   kawaii_danger: {
-    jpTexts: ['きゃー！痴漢男いやーっ！', 'やだやだ！あっち行ってー！'],
+    jpTexts: ['きゃー！警察呼ぶよぉーっ！', 'キモッ！三メートル離れてー！'],
     rate: 1.26,
     pitch: 1.84,
-    duckSec: 1.0,
+    duckSec: 1.1,
     fallbackSyllables: [
-      { ...VOWEL.i, pitch: 360, dur: 0.12 },
-      { ...VOWEL.a, pitch: 410, dur: 0.22 },
+      { ...VOWEL.i, pitch: 375, dur: 0.12 },
+      { ...VOWEL.a, pitch: 435, dur: 0.22 },
     ],
   },
   samurai_intro: {
-    jpTexts: ['拙者、侍見参！道を開けい！', '名刀一閃、京都駅を駆け抜けるでござる！'],
-    rate: 0.9,
-    pitch: 0.58,
-    duckSec: 1.4,
+    jpTexts: [
+      '拙者、定時退社の侍でござる！道を開けい！',
+      '京都駅で三枚おろし、お一ついかがかな！',
+      'ふんどしの通気性、今日も最高でござる！',
+    ],
+    rate: 0.94,
+    pitch: 0.62,
+    duckSec: 1.7,
     fallbackSyllables: [
-      { ...VOWEL.e, pitch: 185, dur: 0.13 },
-      { ...VOWEL.a, pitch: 205, dur: 0.14 },
-      { ...VOWEL.u, pitch: 175, dur: 0.14 },
-      { ...VOWEL.o, pitch: 160, dur: 0.24 },
+      { ...VOWEL.e, pitch: 185, dur: 0.12 },
+      { ...VOWEL.a, pitch: 215, dur: 0.13 },
+      { ...VOWEL.u, pitch: 180, dur: 0.13 },
+      { ...VOWEL.o, pitch: 165, dur: 0.22 },
     ],
   },
   samurai_bump: {
-    jpTexts: ['御免！', '喝っ！', 'そこを退けい！', '一閃でござる！'],
-    rate: 0.94,
-    pitch: 0.58,
-    duckSec: 0.85,
+    jpTexts: [
+      '御免！領収書は幕府宛で！',
+      'そこを退けい！魚屋の弟子だ！',
+      '切腹より先に退社でござる！',
+      '喝っ！姿勢が悪いぞ！',
+    ],
+    rate: 0.96,
+    pitch: 0.62,
+    duckSec: 1.05,
     fallbackSyllables: [
       { ...VOWEL.o, pitch: 195, dur: 0.11 },
-      { ...VOWEL.e, pitch: 175, dur: 0.18 },
+      { ...VOWEL.e, pitch: 215, dur: 0.12 },
+      { ...VOWEL.o, pitch: 170, dur: 0.18 },
     ],
   },
   samurai_slash: {
@@ -251,14 +330,19 @@ const DEFAULT_CLIPS: Record<VoiceMilestoneId, VoiceClipDef> = {
     ],
   },
   drunk_bump: {
-    jpTexts: ['うぃ〜っ！悪ぃ悪ぃ〜！', 'ヒック！どけどけ〜！', 'おっとっと…邪魔やで〜！'],
-    rate: 0.8,
-    pitch: 0.82,
-    duckSec: 0.9,
+    jpTexts: [
+      'うぃ〜っ！領収書は神様に回せや！',
+      'ヒック！課長ちゃうで、酔拳の師匠や！',
+      'おっとっと…地面が揺れとるだけやで〜！',
+      'すんまへん、足が勝手にダンスしてもうた〜！',
+    ],
+    rate: 0.84,
+    pitch: 0.84,
+    duckSec: 1.15,
     fallbackSyllables: [
-      { ...VOWEL.u, pitch: 175, dur: 0.14 },
-      { ...VOWEL.i, pitch: 195, dur: 0.15 },
-      { ...VOWEL.o, pitch: 165, dur: 0.2 },
+      { ...VOWEL.u, pitch: 175, dur: 0.13 },
+      { ...VOWEL.i, pitch: 205, dur: 0.14 },
+      { ...VOWEL.o, pitch: 165, dur: 0.18 },
     ],
   },
   drunk_sake: {
@@ -325,14 +409,36 @@ const DEFAULT_CLIPS: Record<VoiceMilestoneId, VoiceClipDef> = {
       { ...VOWEL.o, pitch: 125, dur: 0.24 },
     ],
   },
-  gaijin_bump: {
-    jpTexts: ['どけーっ！突撃だぜ！', 'おうっ！吹っ飛べー！', '邪魔だぜ！俺の道だ！'],
+  gaijin_intro: {
+    jpTexts: [
+      'ハロー東京！肩パッド最強ダゼ！',
+      'スクランブル交差点、タッチダウンーッ！',
+      'ラーメン大好き！でもタックルもっと大好き！',
+    ],
     rate: 1.08,
-    pitch: 0.76,
-    duckSec: 0.85,
+    pitch: 0.78,
+    duckSec: 1.55,
     fallbackSyllables: [
-      { ...VOWEL.o, pitch: 190, dur: 0.11 },
-      { ...VOWEL.e, pitch: 230, dur: 0.16 },
+      { ...VOWEL.a, pitch: 195, dur: 0.1 },
+      { ...VOWEL.o, pitch: 245, dur: 0.13 },
+      { ...VOWEL.e, pitch: 265, dur: 0.14 },
+      { ...VOWEL.a, pitch: 295, dur: 0.19 },
+    ],
+  },
+  gaijin_bump: {
+    jpTexts: [
+      'オーマイガー！吹っ飛べー！',
+      'タッチダウン！日本の肩、柔らかーい！',
+      'スミマセーン！止まらないダゼ！',
+      'スーパーボウル、ここ渋谷デース！',
+    ],
+    rate: 1.1,
+    pitch: 0.78,
+    duckSec: 1.05,
+    fallbackSyllables: [
+      { ...VOWEL.o, pitch: 195, dur: 0.1 },
+      { ...VOWEL.a, pitch: 255, dur: 0.12 },
+      { ...VOWEL.e, pitch: 240, dur: 0.15 },
     ],
   },
   gaijin_gear_break: {
@@ -773,17 +879,28 @@ const GAIJIN_OVERRIDES: Partial<Record<VoiceMilestoneId, VoiceClipDef>> = {
 
 class VoiceOverEngine {
   private enabled = true;
-  private volume = 0.85;
+  private volume = 1.0;
   private persona: VoicePersona = 'default';
   private jaVoice: SpeechSynthesisVoice | null = null;
   private jaFemaleVoice: SpeechSynthesisVoice | null = null;
   private jaMaleVoice: SpeechSynthesisVoice | null = null;
   private voicesBound = false;
   private lastPlayedAt = 0;
+  private speakingUntilMs = 0;
   private fallbackTimer: number | null = null;
+  private speakDelayTimer: number | null = null;
+  // Retain active utterance reference so Chromium/Electron/Android WebView never GC it mid-line.
+  private activeUtterance: SpeechSynthesisUtterance | null = null;
 
   public unlock(): void {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+    } catch {
+      // ignore resume errors
+    }
     this.refreshJapaneseVoice();
     if (!this.voicesBound) {
       this.voicesBound = true;
@@ -801,13 +918,20 @@ class VoiceOverEngine {
     return this.persona;
   }
 
+  public isHeroSpeaking(): boolean {
+    const now = performance.now();
+    if (now < this.speakingUntilMs) return true;
+    return false;
+  }
+
   private refreshJapaneseVoice(): void {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     const voices = window.speechSynthesis.getVoices();
     if (!voices || voices.length === 0) return;
 
+    // Normalize ja_JP (Android WebView) and ja-JP (desktop browsers).
     const jaVoices = voices.filter((v) =>
-      v.lang.toLowerCase().startsWith('ja')
+      v.lang.replace('_', '-').toLowerCase().startsWith('ja')
     );
     if (jaVoices.length === 0) {
       this.jaVoice = null;
@@ -817,13 +941,13 @@ class VoiceOverEngine {
     }
 
     this.jaFemaleVoice =
-      jaVoices.find((v) => /nanami|kyoko|haruka|ayumi|sayaka|o-ren|female/i.test(v.name)) ||
+      jaVoices.find((v) => /nanami|kyoko|haruka|ayumi|sayaka|o-ren|mizuki|female/i.test(v.name)) ||
       jaVoices[0];
     this.jaMaleVoice =
-      jaVoices.find((v) => /otoya|keita|ichiro|hattori|male/i.test(v.name)) ||
+      jaVoices.find((v) => /otoya|keita|ichiro|hattori|takumi|male/i.test(v.name)) ||
       jaVoices[jaVoices.length > 1 ? jaVoices.length - 1 : 0];
     this.jaVoice =
-      jaVoices.find((v) => /google|nanami|kyoko|otoya|haruka/i.test(v.name)) ||
+      jaVoices.find((v) => /google|nanami|kyoko|otoya|haruka|keita/i.test(v.name)) ||
       jaVoices[0];
   }
 
@@ -845,6 +969,12 @@ class VoiceOverEngine {
       window.clearTimeout(this.fallbackTimer);
       this.fallbackTimer = null;
     }
+    if (this.speakDelayTimer !== null) {
+      window.clearTimeout(this.speakDelayTimer);
+      this.speakDelayTimer = null;
+    }
+    this.activeUtterance = null;
+    this.speakingUntilMs = 0;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -870,75 +1000,149 @@ class VoiceOverEngine {
     return DEFAULT_CLIPS[id];
   }
 
-  public playMilestone(id: VoiceMilestoneId): void {
-    if (!this.enabled || this.volume <= 0.01) return;
-    const nowMs = performance.now();
-    if (nowMs - this.lastPlayedAt < 380) return;
-    this.lastPlayedAt = nowMs;
-
-    const clip = this.getClip(id);
-    soundEngine.duckForVoiceOver(clip.duckSec);
+  private speakClip(
+    clip: VoiceClipDef,
+    persona: VoicePersona,
+    forceMale = false,
+    bypassEnabledCheck = false
+  ): string {
+    soundEngine.duckForVoiceOver(clip.duckSec, true);
+    this.speakingUntilMs = performance.now() + Math.max(700, clip.duckSec * 900);
+    const chosenLine =
+      clip.jpTexts[Math.floor(Math.random() * clip.jpTexts.length)];
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.refreshJapaneseVoice();
-      const activeVoice =
-        this.persona === 'kawaii'
+      const activeVoice = forceMale
+        ? this.jaMaleVoice || this.jaVoice
+        : persona === 'kawaii'
           ? this.jaFemaleVoice
-          : this.persona === 'samurai' || this.persona === 'drunk' || this.persona === 'gaijin'
+          : persona === 'samurai' || persona === 'drunk' || persona === 'gaijin'
             ? this.jaMaleVoice
             : this.jaVoice;
 
       if (activeVoice) {
-        try {
-          window.speechSynthesis.cancel();
-          const line =
-            clip.jpTexts[Math.floor(Math.random() * clip.jpTexts.length)];
-          const utter = new SpeechSynthesisUtterance(line);
-          utter.voice = activeVoice;
-          utter.lang = 'ja-JP';
-          // Add subtle organic tipsy pitch/speed wobble for Drunk Salaryman
-          if (this.persona === 'drunk') {
-            utter.rate = Math.max(0.66, clip.rate + (Math.random() - 0.5) * 0.08);
-            utter.pitch = Math.max(0.65, clip.pitch + (Math.random() - 0.5) * 0.14);
-          } else {
-            utter.rate = clip.rate;
-            utter.pitch = clip.pitch;
-          }
-          utter.volume = Math.min(1, this.volume);
-
-          let started = false;
-          utter.onstart = () => {
-            started = true;
-            if (this.fallbackTimer !== null) {
-              window.clearTimeout(this.fallbackTimer);
-              this.fallbackTimer = null;
-            }
-          };
-          utter.onerror = () => {
-            if (!started) {
-              this.playFormantShout(clip.fallbackSyllables, this.persona);
-            }
-          };
-
-          if (this.fallbackTimer !== null) {
-            window.clearTimeout(this.fallbackTimer);
-          }
-          this.fallbackTimer = window.setTimeout(() => {
-            this.fallbackTimer = null;
-            if (!started) {
-              this.playFormantShout(clip.fallbackSyllables, this.persona);
-            }
-          }, 180);
-
-          window.speechSynthesis.speak(utter);
-          return;
-        } catch {
-          // Fall through to synthesized Japanese arcade formant shout
+        if (this.fallbackTimer !== null) {
+          window.clearTimeout(this.fallbackTimer);
+          this.fallbackTimer = null;
         }
+        if (this.speakDelayTimer !== null) {
+          window.clearTimeout(this.speakDelayTimer);
+          this.speakDelayTimer = null;
+        }
+
+        const synth = window.speechSynthesis;
+        const needCancel = synth.speaking || synth.pending;
+        if (needCancel) {
+          try {
+            synth.cancel();
+          } catch {
+            // ignore
+          }
+        }
+
+        const triggerSpeak = () => {
+          this.speakDelayTimer = null;
+          if ((!bypassEnabledCheck && !this.enabled) || this.volume <= 0.01) return;
+          try {
+            if (synth.paused) synth.resume();
+            const utter = new SpeechSynthesisUtterance(chosenLine);
+            utter.voice = activeVoice;
+            utter.lang = 'ja-JP';
+            if (persona === 'drunk') {
+              utter.rate = Math.max(0.7, clip.rate + (Math.random() - 0.5) * 0.08);
+              utter.pitch = Math.max(0.68, clip.pitch + (Math.random() - 0.5) * 0.14);
+            } else {
+              utter.rate = clip.rate;
+              utter.pitch = clip.pitch;
+            }
+            // Always play hero TTS at strong clarity volume.
+            utter.volume = Math.max(0.05, Math.min(1, this.volume));
+
+            let started = false;
+            this.activeUtterance = utter;
+
+            utter.onstart = () => {
+              started = true;
+              if (this.fallbackTimer !== null) {
+                window.clearTimeout(this.fallbackTimer);
+                this.fallbackTimer = null;
+              }
+            };
+            utter.onend = () => {
+              if (this.activeUtterance === utter) this.activeUtterance = null;
+              this.speakingUntilMs = Math.min(this.speakingUntilMs, performance.now() + 80);
+            };
+            utter.onerror = () => {
+              if (this.activeUtterance === utter) this.activeUtterance = null;
+              if (!started) {
+                this.playFormantShout(clip.fallbackSyllables, persona);
+              }
+            };
+
+            this.fallbackTimer = window.setTimeout(() => {
+              this.fallbackTimer = null;
+              if (!started) {
+                this.activeUtterance = null;
+                this.playFormantShout(clip.fallbackSyllables, persona);
+              }
+            }, 550);
+
+            synth.speak(utter);
+          } catch {
+            this.activeUtterance = null;
+            this.playFormantShout(clip.fallbackSyllables, persona);
+          }
+        };
+
+        // Never call cancel() + speak() in the exact same tick on Chromium/Electron/Android WebView.
+        if (needCancel) {
+          this.speakDelayTimer = window.setTimeout(triggerSpeak, 45);
+        } else {
+          triggerSpeak();
+        }
+        return chosenLine;
       }
     }
 
-    this.playFormantShout(clip.fallbackSyllables, this.persona);
+    this.playFormantShout(clip.fallbackSyllables, persona);
+    return chosenLine;
+  }
+
+  public playMilestone(id: VoiceMilestoneId): void {
+    if (!this.enabled || this.volume <= 0.01) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastPlayedAt < 340) return;
+    this.lastPlayedAt = nowMs;
+    const clip = this.getClip(id);
+    this.speakClip(clip, this.persona, false);
+  }
+
+  public previewVoice(persona: VoicePersona = this.persona): string {
+    soundEngine.unlock();
+    this.unlock();
+    if (this.volume <= 0.01) return '';
+    const prevPersona = this.persona;
+    this.persona = persona;
+    const clipId: VoiceMilestoneId =
+      persona === 'kawaii'
+        ? 'kawaii_intro'
+        : persona === 'samurai'
+          ? 'samurai_intro'
+          : persona === 'drunk'
+            ? 'drunk_bump'
+            : persona === 'gaijin'
+              ? 'gaijin_intro'
+              : 'default_intro';
+    this.lastPlayedAt = performance.now();
+    const spoken = this.speakClip(
+      this.getClip(clipId),
+      persona,
+      persona === 'drunk',
+      true
+    );
+    this.persona = prevPersona;
+    return spoken;
   }
 
   public playDrunkIntroWarning(): void {
@@ -953,56 +1157,7 @@ class VoiceOverEngine {
     if (!this.enabled || this.volume <= 0.01) return;
     this.lastPlayedAt = performance.now();
     const clip = this.getClip(id);
-    soundEngine.duckForVoiceOver(clip.duckSec);
-
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      this.refreshJapaneseVoice();
-      const activeVoice = this.jaMaleVoice || this.jaVoice;
-      if (activeVoice) {
-        try {
-          window.speechSynthesis.cancel();
-          const line =
-            clip.jpTexts[Math.floor(Math.random() * clip.jpTexts.length)];
-          const utter = new SpeechSynthesisUtterance(line);
-          utter.voice = activeVoice;
-          utter.lang = 'ja-JP';
-          utter.rate = clip.rate;
-          utter.pitch = clip.pitch;
-          utter.volume = Math.min(1, this.volume);
-
-          let started = false;
-          utter.onstart = () => {
-            started = true;
-            if (this.fallbackTimer !== null) {
-              window.clearTimeout(this.fallbackTimer);
-              this.fallbackTimer = null;
-            }
-          };
-          utter.onerror = () => {
-            if (!started) {
-              this.playFormantShout(clip.fallbackSyllables, personaOverride);
-            }
-          };
-
-          if (this.fallbackTimer !== null) {
-            window.clearTimeout(this.fallbackTimer);
-          }
-          this.fallbackTimer = window.setTimeout(() => {
-            this.fallbackTimer = null;
-            if (!started) {
-              this.playFormantShout(clip.fallbackSyllables, personaOverride);
-            }
-          }, 220);
-
-          window.speechSynthesis.speak(utter);
-          return;
-        } catch {
-          // Fall through to synthesized formant voice
-        }
-      }
-    }
-
-    this.playFormantShout(clip.fallbackSyllables, personaOverride);
+    this.speakClip(clip, personaOverride, true);
   }
 
   private playFormantShout(
@@ -1118,14 +1273,14 @@ class VoiceOverEngine {
 
       const sylGain = ctx.createGain();
       sylGain.gain.setValueAtTime(0.001, start);
-      sylGain.gain.linearRampToValueAtTime(0.32, start + 0.02);
-      sylGain.gain.setValueAtTime(0.28, Math.max(start + 0.02, end - 0.035));
+      sylGain.gain.linearRampToValueAtTime(0.88, start + 0.016);
+      sylGain.gain.setValueAtTime(0.76, Math.max(start + 0.016, end - 0.03));
       sylGain.gain.exponentialRampToValueAtTime(0.001, end);
 
       const formants: [number, number, number][] = [
-        [syl.f1 * formantScale, 6.5, 0.56],
-        [syl.f2 * formantScale, 8.0, 0.35],
-        [syl.f3 * formantScale, 9.5, 0.16],
+        [syl.f1 * formantScale, 5.2, 0.72],
+        [syl.f2 * formantScale, 6.5, 0.48],
+        [syl.f3 * formantScale, 8.0, 0.24],
       ];
 
       formants.forEach(([freq, q, mix]) => {
@@ -1141,6 +1296,12 @@ class VoiceOverEngine {
         bp.connect(fg);
         fg.connect(sylGain);
       });
+
+      // Warm direct fundamental blend so synthesized arcade voices sound full and unmistakable
+      const coreGain = ctx.createGain();
+      coreGain.gain.value = 0.22;
+      osc.connect(coreGain);
+      coreGain.connect(sylGain);
 
       sylGain.connect(gain);
       osc.start(start);
@@ -1159,7 +1320,7 @@ class VoiceOverEngine {
         hp.type = 'highpass';
         hp.frequency.value = persona === 'kawaii' ? 4200 : persona === 'samurai' ? 2600 : 3400;
         const ng = ctx.createGain();
-        ng.gain.value = 0.14;
+        ng.gain.value = 0.34;
         noise.connect(hp);
         hp.connect(ng);
         ng.connect(gain);

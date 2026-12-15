@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   TrainFront,
   Trash2,
+  Volume2,
   Wine,
   X,
 } from 'lucide-react';
@@ -32,6 +33,17 @@ import {
   ResolvedQualityTier,
 } from '../types/game';
 import { haptics } from '../utils/haptics';
+import { soundEngine } from '../audio/soundEngine';
+import { voiceOverEngine, VoicePersona } from '../audio/voiceOverEngine';
+
+const VOICE_PREVIEW_CYCLE: { persona: VoicePersona; label: string }[] = [
+  { persona: 'default', label: 'Bumping Man' },
+  { persona: 'kawaii', label: 'Kawaii Girl' },
+  { persona: 'samurai', label: 'Samurai' },
+  { persona: 'drunk', label: 'Drunk Boss' },
+  { persona: 'gaijin', label: 'American Gaijin' },
+];
+let nextVoicePreviewIdx = 0;
 
 interface ModalShellProps {
   title: string;
@@ -303,6 +315,46 @@ export const SettingsModal: React.FC<{
         />
       </div>
 
+      <div>
+        <div className="mb-1.5 flex items-center justify-between text-sm font-bold">
+          <span>Voice Volume (Main Cast &amp; NPCs)</span>
+          <span className="text-amber-300 tabular-nums">
+            {Math.round((settings.voiceVolume ?? 1) * 100)}%
+          </span>
+        </div>
+        <div className="flex items-center gap-3">
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            value={settings.voiceVolume ?? 1}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value);
+              onChange({ ...settings, voiceVolume: v });
+              voiceOverEngine.setVolume(v);
+              soundEngine.setVolumes(settings.sfxVolume, settings.ambienceVolume, v);
+            }}
+            className="flex-1 accent-amber-400 h-2 bg-slate-800 rounded-lg cursor-pointer"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const next = VOICE_PREVIEW_CYCLE[nextVoicePreviewIdx % VOICE_PREVIEW_CYCLE.length];
+              nextVoicePreviewIdx = (nextVoicePreviewIdx + 1) % VOICE_PREVIEW_CYCLE.length;
+              const vol = Math.max(0.2, settings.voiceVolume ?? 1);
+              voiceOverEngine.setVolume(vol);
+              soundEngine.setVolumes(settings.sfxVolume, settings.ambienceVolume, vol);
+              voiceOverEngine.previewVoice(next.persona);
+            }}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/60 bg-amber-400/15 px-3 py-1.5 text-xs font-extrabold text-amber-200 transition-colors hover:bg-amber-400/25"
+          >
+            <Volume2 className="h-3.5 w-3.5" />
+            <span>Test Voice</span>
+          </button>
+        </div>
+      </div>
+
       <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
         <div className="mb-2 flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-sm font-bold">
@@ -381,9 +433,9 @@ export const SettingsModal: React.FC<{
 
       <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 cursor-pointer">
         <div>
-          <div className="text-sm font-bold">Japanese Combo Voice-Overs</div>
+          <div className="text-sm font-bold">Japanese Comedy Voices</div>
           <div className="text-xs text-slate-400">
-            Arcade Japanese shouts (&ldquo;Sugoi!&rdquo;, &ldquo;Bumping Master!&rdquo;) on high combos
+            All 5 main characters &amp; NPCs shout funny Japanese lines during runs
           </div>
         </div>
         <input

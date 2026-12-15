@@ -497,18 +497,23 @@ function BumpingManApp() {
     });
   }, []);
 
-  const savedVolumesRef = useRef<{ sfx: number; ambience: number }>({
+  const savedVolumesRef = useRef<{ sfx: number; ambience: number; voice: number }>({
     sfx: settings.sfxVolume > 0 ? settings.sfxVolume : 0.85,
     ambience: settings.ambienceVolume > 0 ? settings.ambienceVolume : 0.55,
+    voice: settings.voiceVolume > 0 ? settings.voiceVolume : 1.0,
   });
 
   const handleToggleMute = useCallback(() => {
     setSettings((prev) => {
-      const isMuted = prev.sfxVolume <= 0.001 && prev.ambienceVolume <= 0.001;
+      const isMuted =
+        prev.sfxVolume <= 0.001 &&
+        prev.ambienceVolume <= 0.001 &&
+        prev.voiceVolume <= 0.001;
       if (!isMuted) {
         savedVolumesRef.current = {
           sfx: prev.sfxVolume,
           ambience: prev.ambienceVolume,
+          voice: prev.voiceVolume,
         };
       }
       const next: GameSettings = isMuted
@@ -516,8 +521,9 @@ function BumpingManApp() {
             ...prev,
             sfxVolume: savedVolumesRef.current.sfx || 0.85,
             ambienceVolume: savedVolumesRef.current.ambience || 0.55,
+            voiceVolume: savedVolumesRef.current.voice || 1.0,
           }
-        : { ...prev, sfxVolume: 0, ambienceVolume: 0 };
+        : { ...prev, sfxVolume: 0, ambienceVolume: 0, voiceVolume: 0 };
       saveSettings(next);
       engineRef.current?.updateSettings(next);
       return next;

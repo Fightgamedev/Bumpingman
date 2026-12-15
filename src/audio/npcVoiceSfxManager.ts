@@ -39,12 +39,15 @@ const VOWEL_FORMANTS: [number, number, number][] = [
 
 class NpcVoiceSfxManager {
   private enabled = true;
-  private volume = 0.85;
+  private volume = 1.0;
   private jaMaleVoice: SpeechSynthesisVoice | null = null;
   private jaFemaleVoice: SpeechSynthesisVoice | null = null;
   private jaFallbackVoice: SpeechSynthesisVoice | null = null;
   private lastSpokenAt = 0;
+  private speakingSinceMs = 0;
   private fallbackTimer: number | null = null;
+  private speakDelayTimer: number | null = null;
+  private activeUtterance: SpeechSynthesisUtterance | null = null;
 
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
@@ -60,6 +63,12 @@ class NpcVoiceSfxManager {
       window.clearTimeout(this.fallbackTimer);
       this.fallbackTimer = null;
     }
+    if (this.speakDelayTimer !== null) {
+      window.clearTimeout(this.speakDelayTimer);
+      this.speakDelayTimer = null;
+    }
+    this.activeUtterance = null;
+    this.speakingSinceMs = 0;
   }
 
   private refreshVoices(): void {
@@ -68,7 +77,7 @@ class NpcVoiceSfxManager {
     if (!voices || voices.length === 0) return;
 
     const jaVoices = voices.filter((v) =>
-      v.lang.toLowerCase().startsWith('ja')
+      v.lang.replace('_', '-').toLowerCase().startsWith('ja')
     );
     if (jaVoices.length === 0) {
       this.jaMaleVoice = null;
@@ -78,20 +87,19 @@ class NpcVoiceSfxManager {
     }
 
     this.jaFemaleVoice =
-      jaVoices.find((v) => /nanami|kyoko|haruka|ayumi|sayaka|o-ren|female/i.test(v.name)) ||
+      jaVoices.find((v) => /nanami|kyoko|haruka|ayumi|sayaka|o-ren|mizuki|female/i.test(v.name)) ||
       jaVoices[0];
     this.jaMaleVoice =
-      jaVoices.find((v) => /otoya|keita|ichiro|hattori|male/i.test(v.name)) ||
+      jaVoices.find((v) => /otoya|keita|ichiro|hattori|takumi|male/i.test(v.name)) ||
       jaVoices[jaVoices.length > 1 ? jaVoices.length - 1 : 0];
     this.jaFallbackVoice =
-      jaVoices.find((v) => /google|nanami|kyoko|otoya|haruka/i.test(v.name)) ||
+      jaVoices.find((v) => /google|nanami|kyoko|otoya|haruka|keita/i.test(v.name)) ||
       jaVoices[0];
   }
 
   /**
    * Plays a situational voice reaction & character-flavored SFX cue from an NPC
-   * based on both the NPC archetype and the player's active character
-   * (cute Kawaii Schoolgirl, stoic Samurai, Drunk Salaryman, or classic Bumping Man).
+   * based on both the NPC archetype and the player's active character.
    */
   public playNpcBumpReaction(
     archetype: NpcArchetype,
@@ -102,19 +110,20 @@ class NpcVoiceSfxManager {
     if (!this.enabled || this.volume <= 0.01) return;
 
     const nowMs = performance.now();
-    // Yield to high-priority combo milestone / hero voice-overs for 1.3s so main character voice stays crisp
-    if (!isHazardOrFoul && nowMs - voiceOverEngine.getLastPlayedAt() < 1300) {
+    // Yield cleanly while a hero comedy line is actively playing so punchlines stay crisp.
+    if (!isHazardOrFoul && voiceOverEngine.isHeroSpeaking() && nowMs - voiceOverEngine.getLastPlayedAt() < 950) {
       this.playCharacterReactionStinger(playerCharacterId, isHazardOrFoul);
       return;
     }
 
-    // Throttle overlapping NPC chatter while still playing the situational stinger
-    if (!isHazardOrFoul && nowMs - this.lastSpokenAt < 1050) {
+    // Snappy NPC banter cooldown so the station sounds lively with Japanese comedy!
+    if (!isHazardOrFoul && nowMs - this.lastSpokenAt < 680) {
       return;
     }
     this.lastSpokenAt = nowMs;
 
     this.playCharacterReactionStinger(playerCharacterId, isHazardOrFoul);
+    soundEngine.duckForVoiceOver(0.75, false);
 
     const profile = NPC_VOICE_PROFILES[archetype];
     let pitch = profile.basePitch;
@@ -122,23 +131,20 @@ class NpcVoiceSfxManager {
     let formantHz = profile.formantPitchHz;
 
     if (playerCharacterId === 'school_kid') {
-      // Cute/flustered upbeat energy around Kawaii Schoolgirl
       pitch = Math.min(1.85, pitch + 0.16);
       rate = Math.min(1.38, rate * 1.05);
       formantHz *= 1.15;
     } else if (playerCharacterId === 'samurai') {
-      // Stoic, dramatic Edo weight around the Samurai
       pitch = Math.max(0.58, pitch - 0.18);
-      rate = Math.max(0.84, rate * 0.9);
+      rate = Math.max(0.86, rate * 0.92);
       formantHz *= 0.82;
     } else if (playerCharacterId === 'drunk_salaryman') {
-      // Tipsy Osaka flustered energy around the staggering Drunk Salaryman
       pitch = Math.max(0.76, pitch * 0.92);
-      rate = Math.max(0.82, rate * 0.92);
+      rate = Math.max(0.84, rate * 0.94);
       formantHz *= 0.95;
     } else if (playerCharacterId === 'american_gaijin') {
       pitch = Math.max(0.72, pitch * 0.88);
-      rate = Math.min(1.3, rate * 1.02);
+      rate = Math.min(1.32, rate * 1.04);
       formantHz *= 0.9;
     }
 
@@ -151,43 +157,90 @@ class NpcVoiceSfxManager {
             ? this.jaMaleVoice
             : this.jaFallbackVoice;
 
-      if (chosenVoice && !window.speechSynthesis.speaking) {
-        try {
-          const utter = new SpeechSynthesisUtterance(line.jp);
-          utter.voice = chosenVoice;
-          utter.lang = 'ja-JP';
-          utter.pitch = pitch;
-          utter.rate = rate;
-          utter.volume = Math.min(1, this.volume * 0.88);
+      if (chosenVoice) {
+        const synth = window.speechSynthesis;
+        // Recover if Chromium/WebView speechSynthesis got stuck in speaking/pending state >3.5s
+        const isStuck =
+          (synth.speaking || synth.pending) &&
+          this.speakingSinceMs > 0 &&
+          nowMs - this.speakingSinceMs > 3500;
+        if (isStuck || isHazardOrFoul) {
+          try {
+            synth.cancel();
+          } catch {
+            // ignore
+          }
+          this.speakingSinceMs = 0;
+        }
 
-          let started = false;
-          utter.onstart = () => {
-            started = true;
-            if (this.fallbackTimer !== null) {
-              window.clearTimeout(this.fallbackTimer);
-              this.fallbackTimer = null;
-            }
-          };
-          utter.onerror = () => {
-            if (!started) {
-              this.playFormantReaction(formantHz, profile.syllableCount, playerCharacterId);
-            }
-          };
-
+        if (!synth.speaking || isStuck || isHazardOrFoul) {
           if (this.fallbackTimer !== null) {
             window.clearTimeout(this.fallbackTimer);
-          }
-          this.fallbackTimer = window.setTimeout(() => {
             this.fallbackTimer = null;
-            if (!started) {
+          }
+          if (this.speakDelayTimer !== null) {
+            window.clearTimeout(this.speakDelayTimer);
+            this.speakDelayTimer = null;
+          }
+
+          const triggerSpeak = () => {
+            this.speakDelayTimer = null;
+            if (!this.enabled || this.volume <= 0.01) return;
+            try {
+              if (synth.paused) synth.resume();
+              const utter = new SpeechSynthesisUtterance(line.jp);
+              utter.voice = chosenVoice;
+              utter.lang = 'ja-JP';
+              utter.pitch = pitch;
+              utter.rate = rate;
+              utter.volume = Math.max(0.05, Math.min(1, this.volume));
+
+              let started = false;
+              this.activeUtterance = utter;
+              this.speakingSinceMs = performance.now();
+
+              utter.onstart = () => {
+                started = true;
+                if (this.fallbackTimer !== null) {
+                  window.clearTimeout(this.fallbackTimer);
+                  this.fallbackTimer = null;
+                }
+              };
+              utter.onend = () => {
+                if (this.activeUtterance === utter) this.activeUtterance = null;
+                this.speakingSinceMs = 0;
+              };
+              utter.onerror = () => {
+                if (this.activeUtterance === utter) this.activeUtterance = null;
+                this.speakingSinceMs = 0;
+                if (!started) {
+                  this.playFormantReaction(formantHz, profile.syllableCount, playerCharacterId);
+                }
+              };
+
+              this.fallbackTimer = window.setTimeout(() => {
+                this.fallbackTimer = null;
+                if (!started) {
+                  this.activeUtterance = null;
+                  this.speakingSinceMs = 0;
+                  this.playFormantReaction(formantHz, profile.syllableCount, playerCharacterId);
+                }
+              }, 500);
+
+              synth.speak(utter);
+            } catch {
+              this.activeUtterance = null;
+              this.speakingSinceMs = 0;
               this.playFormantReaction(formantHz, profile.syllableCount, playerCharacterId);
             }
-          }, 150);
+          };
 
-          window.speechSynthesis.speak(utter);
+          if (isStuck || isHazardOrFoul) {
+            this.speakDelayTimer = window.setTimeout(triggerSpeak, 45);
+          } else {
+            triggerSpeak();
+          }
           return;
-        } catch {
-          // Fall through to synthesized formant reaction
         }
       }
     }
@@ -337,13 +390,13 @@ class NpcVoiceSfxManager {
 
       const sylGain = ctx.createGain();
       sylGain.gain.setValueAtTime(0.001, start);
-      sylGain.gain.linearRampToValueAtTime(0.2, start + 0.015);
+      sylGain.gain.linearRampToValueAtTime(0.66, start + 0.012);
       sylGain.gain.exponentialRampToValueAtTime(0.001, end);
 
       [
-        [f1 * formantShift, 6.0, 0.55],
-        [f2 * formantShift, 7.5, 0.35],
-        [f3 * formantShift, 9.0, 0.15],
+        [f1 * formantShift, 5.2, 0.72],
+        [f2 * formantShift, 6.5, 0.48],
+        [f3 * formantShift, 8.0, 0.22],
       ].forEach(([f, q, mix]) => {
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
@@ -355,6 +408,11 @@ class NpcVoiceSfxManager {
         bp.connect(fg);
         fg.connect(sylGain);
       });
+
+      const coreGain = ctx.createGain();
+      coreGain.gain.value = 0.18;
+      osc.connect(coreGain);
+      coreGain.connect(sylGain);
 
       sylGain.connect(gain);
       osc.start(start);

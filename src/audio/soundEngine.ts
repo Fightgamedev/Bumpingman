@@ -18,6 +18,8 @@ class SoundEngine {
   private ambienceGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private musicBus: DynamicsCompressorNode | null = null;
+  private voiceGain: GainNode | null = null;
+  private voiceBus: DynamicsCompressorNode | null = null;
   private ambienceRunning = false;
   private ambienceSource: AudioBufferSourceNode | null = null;
   private announcementTimer: number | null = null;
@@ -35,6 +37,7 @@ class SoundEngine {
   private silentFallbackMode = false;
   private sfxVolume = 0.85;
   private ambienceVolume = 0.55;
+  private voiceVolume = 1.0;
   private lastFootstepAt = 0;
   private lastGateBeepAt = 0;
   private lastWhistleAt = 0;
@@ -93,6 +96,18 @@ class SoundEngine {
         this.musicBus.attack.value = 0.004;
         this.musicBus.release.value = 0.14;
         this.musicBus.connect(this.musicGain);
+
+        this.voiceGain = this.ctx.createGain();
+        this.voiceGain.gain.value = this.voiceVolume * 1.4;
+        this.voiceGain.connect(this.ctx.destination);
+
+        this.voiceBus = this.ctx.createDynamicsCompressor();
+        this.voiceBus.threshold.value = -18;
+        this.voiceBus.knee.value = 10;
+        this.voiceBus.ratio.value = 6;
+        this.voiceBus.attack.value = 0.003;
+        this.voiceBus.release.value = 0.1;
+        this.voiceBus.connect(this.voiceGain);
       }
 
       if (this.ctx.state === 'suspended') {
@@ -362,28 +377,40 @@ class SoundEngine {
     return this.sfxGain;
   }
 
-  public setVolumes(sfx: number, ambience: number): void {
+  public setVolumes(sfx: number, ambience: number, voice?: number): void {
     const safeSfx = Number.isFinite(sfx) ? Math.max(0, Math.min(1, sfx)) : 0.85;
     const safeAmbience = Number.isFinite(ambience)
       ? Math.max(0, Math.min(1, ambience))
       : 0.55;
+    const safeVoice =
+      voice !== undefined && Number.isFinite(voice)
+        ? Math.max(0, Math.min(1, voice))
+        : this.voiceVolume;
     this.sfxVolume = safeSfx;
     this.ambienceVolume = safeAmbience;
-    if (this.sfxGain && this.ctx) {
+    this.voiceVolume = safeVoice;
+    if (this.sfxGain && this.ctx && this.duckTimer === null) {
       this.sfxGain.gain.setTargetAtTime(safeSfx, this.ctx.currentTime, 0.05);
     }
-    if (this.ambienceGain && this.ctx) {
+    if (this.ambienceGain && this.ctx && this.duckTimer === null) {
       this.ambienceGain.gain.setTargetAtTime(
         safeAmbience * 0.14,
         this.ctx.currentTime,
         0.08
       );
     }
-    if (this.musicGain && this.ctx) {
+    if (this.musicGain && this.ctx && this.duckTimer === null) {
       this.musicGain.gain.setTargetAtTime(
-        safeAmbience * 0.78,
+        safeAmbience * 0.72,
         this.ctx.currentTime,
         0.08
+      );
+    }
+    if (this.voiceGain && this.ctx) {
+      this.voiceGain.gain.setTargetAtTime(
+        safeVoice * 1.4,
+        this.ctx.currentTime,
+        0.04
       );
     }
   }
@@ -506,29 +533,38 @@ class SoundEngine {
 
   public getVoiceAudioTarget(): {
     ctx: AudioContext;
-    gain: GainNode;
+    gain: AudioNode;
     volume: number;
   } | null {
     this.unlock();
-    if (!this.ctx || !this.sfxGain) return null;
-    return { ctx: this.ctx, gain: this.sfxGain, volume: this.sfxVolume };
+    if (!this.ctx) return null;
+    const targetNode = this.voiceBus ?? this.voiceGain ?? this.sfxGain;
+    if (!targetNode) return null;
+    return { ctx: this.ctx, gain: targetNode, volume: this.voiceVolume };
   }
 
-  public duckForVoiceOver(durationSec = 1.0): void {
+  public duckForVoiceOver(durationSec = 1.0, isHero = true): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     if (this.ambienceGain) {
       this.ambienceGain.gain.setTargetAtTime(
-        this.ambienceVolume * 0.06,
+        this.ambienceVolume * (isHero ? 0.04 : 0.08),
         now,
-        0.04
+        0.03
       );
     }
     if (this.musicGain) {
       this.musicGain.gain.setTargetAtTime(
-        this.ambienceVolume * 0.32,
+        this.ambienceVolume * (isHero ? 0.18 : 0.36),
         now,
-        0.05
+        0.04
+      );
+    }
+    if (this.sfxGain && isHero) {
+      this.sfxGain.gain.setTargetAtTime(
+        this.sfxVolume * 0.76,
+        now,
+        0.03
       );
     }
     if (this.duckTimer !== null) {
@@ -547,12 +583,15 @@ class SoundEngine {
       }
       if (this.musicGain) {
         this.musicGain.gain.setTargetAtTime(
-          this.ambienceVolume * 0.78,
+          this.ambienceVolume * 0.72,
           t,
           0.18
         );
       }
-    }, Math.round(durationSec * 1000));
+      if (this.sfxGain) {
+        this.sfxGain.gain.setTargetAtTime(this.sfxVolume, t, 0.12);
+      }
+    }, Math.round(Math.max(0.45, durationSec) * 1000));
   }
 
   public startStationAmbience(): void {

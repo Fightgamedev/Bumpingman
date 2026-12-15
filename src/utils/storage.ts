@@ -71,6 +71,10 @@ function sanitizeSettings(raw: unknown): GameSettings {
       typeof value.ambienceVolume === 'number' && Number.isFinite(value.ambienceVolume)
         ? clamp(value.ambienceVolume, 0, 1)
         : DEFAULT_SETTINGS.ambienceVolume,
+    voiceVolume:
+      typeof value.voiceVolume === 'number' && Number.isFinite(value.voiceVolume)
+        ? clamp(value.voiceVolume, 0, 1)
+        : DEFAULT_SETTINGS.voiceVolume,
     showTargetIndicators:
       typeof value.showTargetIndicators === 'boolean'
         ? value.showTargetIndicators
