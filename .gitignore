@@ -31,6 +31,11 @@ android/key.properties
 *.pepk
 *.aab
 
+# Desktop Electron build outputs (keep desktop/ source & resources)
+desktop/node_modules/
+desktop/app/
+desktop/release/
+
 # OS & Editor artifacts
 .DS_Store
 Thumbs.db

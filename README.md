@@ -7,10 +7,14 @@
 > **A chaotic, dark-comedy 3D Japanese train station arcade runner built with Three.js, React 19, TypeScript, procedural Web Audio, and Capacitor Android packaging.**
 
 ### ⬇️ [Click Here to Download `bumpingmanv1.1.apk` (Android v1.1.0)](https://github.com/Fightgamedev/Bumpingman/raw/refs/heads/main/bumpingmanv1.1.apk)
+### ⬇️ [Click Here to Download `Bumping-Man-1.1.0-Portable.exe` (Windows x64 · 94 MB)](https://github.com/Fightgamedev/Bumpingman/raw/refs/heads/main/Bumping-Man-1.1.0-Portable.exe)
 
 [![Download Android APK](https://img.shields.io/badge/DOWNLOAD%20APK-bumpingmanv1.1.apk-10b981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Fightgamedev/Bumpingman/raw/refs/heads/main/bumpingmanv1.1.apk)
+[![Download Windows EXE](https://img.shields.io/badge/DOWNLOAD%20WINDOWS-.EXE%20PORTABLE-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Fightgamedev/Bumpingman/raw/refs/heads/main/Bumping-Man-1.1.0-Portable.exe)
+[![Download macOS DMG](https://img.shields.io/badge/MACOS-.DMG%20APPLE%20SILICON%20%26%20INTEL-000000?style=for-the-badge&logo=apple&logoColor=white)](#download--run-on-windows-exe--macos-dmg)
 [![CI](https://img.shields.io/badge/CI-Typecheck%20%26%20Build-22c55e?style=for-the-badge&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![Build APK](https://img.shields.io/badge/Workflow-Build%20Android%20APK-3ddc84?style=for-the-badge&logo=android&logoColor=white)](.github/workflows/build-apk.yml)
+[![Build Desktop](https://img.shields.io/badge/Workflow-Build%20Windows%20%26%20macOS-2563eb?style=for-the-badge&logo=electron&logoColor=white)](.github/workflows/build-desktop.yml)
 [![Build Release AAB](https://img.shields.io/badge/Google%20Play-Release%20AAB-0ea5e9?style=for-the-badge&logo=googleplay&logoColor=white)](.github/workflows/build-release-aab.yml)
 [![Linux Mint Desktop](https://img.shields.io/badge/Linux%20Mint-Desktop%20Launcher-87cf3e?style=for-the-badge&logo=linuxmint&logoColor=white)](#play-on-linux-mint-desktop-double-click-standalone-window)
 [![AI Workflow](https://img.shields.io/badge/AI%20Agents-AGENTS.md-6366f1?style=for-the-badge)](AGENTS.md)
@@ -27,17 +31,18 @@
 ## Table of Contents
 
 1. [Download & Run Android APK (`bumpingmanv1.1.apk`)](#download--run-android-apk-bumpingmanv11apk)
-2. [Play on Linux Mint Desktop (Double-Click Standalone Window)](#play-on-linux-mint-desktop-double-click-standalone-window)
-3. [Overview](#overview)
-4. [Core Gameplay Loop & Controls](#core-gameplay-loop--controls)
-5. [Playable Stages & Daily Challenge](#playable-stages--daily-challenge)
-6. [Stage 1 Visuals, VFX & Living World](#stage-1-visuals-vfx--living-world)
-7. [NPC Archetypes & Physics Classes](#npc-archetypes--physics-classes)
-8. [System Design & Architecture](#system-design--architecture)
-9. [Project Structure](#project-structure)
-10. [Quick Start, Testing & Error Recovery](#quick-start-testing--error-recovery)
-11. [AI Coding Assistant Workflow (`AGENTS.md`)](#ai-coding-assistant-workflow-agentsmd)
-12. [License](#license)
+2. [Download & Run on Windows (`.exe`) & macOS (`.dmg`)](#download--run-on-windows-exe--macos-dmg)
+3. [Play on Linux Mint Desktop (Double-Click Standalone Window)](#play-on-linux-mint-desktop-double-click-standalone-window)
+4. [Overview](#overview)
+5. [Core Gameplay Loop & Controls](#core-gameplay-loop--controls)
+6. [Playable Stages & Daily Challenge](#playable-stages--daily-challenge)
+7. [Stage 1 Visuals, VFX & Living World](#stage-1-visuals-vfx--living-world)
+8. [NPC Archetypes & Physics Classes](#npc-archetypes--physics-classes)
+9. [System Design & Architecture](#system-design--architecture)
+10. [Project Structure](#project-structure)
+11. [Quick Start, Testing & Error Recovery](#quick-start-testing--error-recovery)
+12. [AI Coding Assistant Workflow (`AGENTS.md`)](#ai-coding-assistant-workflow-agentsmd)
+13. [License](#license)
 
 ---
 
@@ -113,6 +118,52 @@ You do **not** need to install Android Studio or memorize commands. Double-click
      npm run aab:release
      ```
    - Output: `android/app/build/outputs/bundle/release/app-release.aab` (or use Android Studio **Build → Generate Signed App Bundle**).
+
+---
+
+## Download & Run on Windows (`.exe`) & macOS (`.dmg`)
+
+Standalone Electron desktop installers live under [`desktop/`](./desktop/) with offline WebGL assets, all 5 `.glb` 3D character models, persistent high scores & settings (`127.0.0.1:41793`), procedural Web Audio, fullscreen shortcuts (`F11` / `Alt+Enter`), gamepad support, and the custom Bumping Man icon (`icon.ico` / `icon.icns` / `icon.png`).
+
+### Download Prebuilt Installers
+
+A ready-to-run portable Windows executable (**[`Bumping-Man-1.1.0-Portable.exe`](./Bumping-Man-1.1.0-Portable.exe)**, **94 MB**, x64) is checked into the repository root. The Windows Setup installer (with embedded `.ico` file icon) and native **macOS `.dmg`** builds (Apple Silicon & Intel) are built and published via **[GitHub Releases](https://github.com/Fightgamedev/Bumpingman/releases/latest)** and **[Build Desktop Installers (GitHub Actions)](.github/workflows/build-desktop.yml)**:
+
+| Platform | File | Notes |
+| :--- | :--- | :--- |
+| **Windows (x64)** | **[`Bumping-Man-1.1.0-Portable.exe`](https://github.com/Fightgamedev/Bumpingman/raw/refs/heads/main/Bumping-Man-1.1.0-Portable.exe)** | Ready in repo root (94 MB) — no install required |
+| **Windows (x64)** | `Bumping-Man-1.1.0-Setup.exe` | Installer with Desktop & Start Menu shortcuts + embedded `.ico` (via GitHub Actions / Releases) |
+| **macOS (Apple Silicon)** | `Bumping-Man-1.1.0-mac-arm64.dmg` | For M1 / M2 / M3 / M4 Macs (via GitHub Actions / Releases) |
+| **macOS (Intel)** | `Bumping-Man-1.1.0-mac-x64.dmg` | For Intel Macs (via GitHub Actions / Releases) |
+
+### Running Unsigned Open-Source Builds
+
+- **Windows (`.exe`)**: Double-click `Bumping-Man-1.1.0-Setup.exe` or `Bumping-Man-1.1.0-Portable.exe`. If Windows SmartScreen displays *"Windows protected your PC"*, click **More info → Run anyway**.
+- **macOS (`.dmg`)**: Open the `.dmg`, drag **Bumping Man** into **Applications**. On first launch, **right-click** (or Control-click) `Bumping Man.app` → **Open** → **Open** (if macOS still blocks it, run `xattr -cr "/Applications/Bumping Man.app"` in Terminal).
+
+### Build `.exe` & `.dmg` Automatically (GitHub Actions)
+
+1. Open your GitHub repository → **Actions** → **[Build Desktop Installers (Windows .exe & macOS .dmg)](.github/workflows/build-desktop.yml)**.
+2. Click **Run workflow** (leave **Publish built .exe & .dmg files to a GitHub Release** checked).
+   - *(Or push any version tag like `git tag v1.1.0 && git push origin v1.1.0`.)*
+3. GitHub Actions automatically builds native **Windows `.exe`** on `windows-latest` (with embedded `.ico` icon) and native **macOS `.dmg`** on `macos-latest` (Apple Silicon + Intel, with `.icns` icon and Apple `hdiutil`) and publishes them to **Releases** and **Workflow Artifacts**.
+
+### Build Locally
+
+Requires **Node.js `>= 20`**:
+
+```bash
+npm install
+npm --prefix desktop install
+
+# Build Windows .exe (Setup & Portable) — best run on Windows for embedded icon metadata
+npm run desktop:win
+
+# Build macOS .dmg (Apple Silicon & Intel) — requires macOS (uses Apple hdiutil)
+npm run desktop:mac
+```
+
+Outputs are written to `desktop/release/` (git-ignored).
 
 ---
 
@@ -260,9 +311,16 @@ bumping-man/
 ├── .github/workflows/
 │   ├── ci.yml                      # Bun frozen-lockfile, typecheck, build & asset check
 │   ├── build-apk.yml               # Automated Android SDK 36 APK build workflow
+│   ├── build-desktop.yml           # Automated Windows .exe & macOS .dmg build + Release workflow
 │   └── build-release-aab.yml       # Manual signed Google Play AAB release workflow
 ├── android/                        # Capacitor 8 native Android project (com.bumpingman.arcade, API 36)
 │   └── keystore.properties.example # Template for local release signing credentials (git-ignored)
+├── desktop/                        # Isolated Electron desktop wrapper (Windows .exe, macOS .dmg, Linux)
+│   ├── main.cjs                    # Embedded loopback HTTP server, window, fullscreen & menu lifecycle
+│   ├── preload.cjs                 # Sandboxed contextBridge API
+│   ├── package.json                # Electron & electron-builder config (nsis, portable, dmg, AppImage)
+│   ├── resources/                  # Desktop app icons (icon.png, multi-size icon.ico, 1024px icon.icns)
+│   └── scripts/prepare-app.mjs     # Builds dist/ and syncs verified GLB assets into desktop/app/
 ├── public/assets/
 │   ├── aistudio/                   # Design reference stills (excluded from dist/ and AAB/APK)
 │   └── models/                     # Stage 1 GLB character assets (hero + 4 NPCs)
@@ -320,6 +378,7 @@ bumping-man/
 ├── build-aab-gui.py                # Dark-themed Linux GUI builder (live debug console & repair)
 ├── build-aab-linux.sh              # Linux AAB builder bootstrap & zenity/terminal fallback
 ├── bumping-man-aab-builder.desktop.template # Desktop/menu shortcut template for AAB Builder
+├── Bumping-Man-1.1.0-Portable.exe  # Ready-to-run Windows x64 portable executable (94 MB)
 ├── bumpingmanv1.1.apk              # Ready-to-install Android APK v1.1.0 (debug-signed, API 24+)
 ├── bun.lock                        # Locked Bun dependency graph for CI
 ├── capacitor.config.json           # Capacitor 8 Android bridge settings
@@ -343,6 +402,7 @@ bumping-man/
 
 - **Node.js** `>= 20` (tested on `22.x`) + **npm** (or **Bun**)
 - **Optional for Android APK/AAB**: **Java 21** + **Android SDK 36** (`platforms;android-36`, `build-tools;36.0.0`)
+- **Optional for Desktop `.exe` / `.dmg`**: Electron builds automatically via GitHub Actions, or locally via `npm --prefix desktop install` (native `.dmg` requires macOS)
 
 ### 1. Run Locally in Browser
 

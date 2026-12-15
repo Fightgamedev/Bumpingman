@@ -1,0 +1,110 @@
+{
+  "name": "bumping-man-desktop",
+  "productName": "Bumping Man",
+  "version": "1.1.0",
+  "description": "Bumping Man (ぶつかり男) standalone desktop game for Windows, macOS, and Linux.",
+  "author": "Fightgamedev",
+  "license": "MIT",
+  "main": "main.cjs",
+  "scripts": {
+    "prepare:app": "node scripts/prepare-app.mjs",
+    "start": "npm run prepare:app && electron .",
+    "build:win": "npm run prepare:app && electron-builder --win --x64",
+    "build:win:portable": "npm run prepare:app && electron-builder --win portable --x64 -c.win.signAndEditExecutable=false",
+    "build:mac": "npm run prepare:app && electron-builder --mac dmg --arm64 --x64",
+    "build:linux": "npm run prepare:app && electron-builder --linux AppImage --x64"
+  },
+  "devDependencies": {
+    "electron": "^35.2.1",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.bumpingman.arcade",
+    "productName": "Bumping Man",
+    "copyright": "Copyright © 2026 Fightgamedev",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "app/**/*",
+      "resources/icon.png",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "resources/icon.ico"
+    },
+    "nsis": {
+      "artifactName": "Bumping-Man-${version}-Setup.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Bumping Man"
+    },
+    "portable": {
+      "artifactName": "Bumping-Man-${version}-Portable.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.games",
+      "icon": "resources/icon.icns",
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ]
+    },
+    "dmg": {
+      "artifactName": "Bumping-Man-${version}-mac-${arch}.${ext}",
+      "title": "Bumping Man ${version}",
+      "contents": [
+        {
+          "x": 140,
+          "y": 190
+        },
+        {
+          "x": 400,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
+    "linux": {
+      "category": "Game",
+      "icon": "resources/icon.png",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Bumping-Man-${version}-linux-${arch}.${ext}"
+    }
+  }
+}
